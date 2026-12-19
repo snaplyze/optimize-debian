@@ -28,7 +28,7 @@
 ## Для чего
 
 - Поднять существующий сервер до Debian 13 без переустановки, по шагам `12 → 13` или `11 → 12 → 13` (прямого перехода `11 → 13` в Debian нет).
-- Довести до Debian 13 машину, на которой потом запускают [`optimize_vps.sh`](README_VPS.md), [`optimize_amnezia_host.sh`](README_AMNEZIA_HOST.md) или [`optimize_mini_pc.sh`](README_MINI_PC.md): они принимают Debian 12 и 13.
+- Довести до Debian 13 машину, на которой потом запускают [`optimize_vps.sh`](README_VPS.md), [`optimize_vps_universal.sh`](README_VPS_UNIVERSAL.md), [`optimize_mini_pc.sh`](README_MINI_PC.md) или [`optimize_wsl2.sh`](README_WSL2.md): они принимают Debian 12 и 13.
 - Не для WSL2 (скрипт останавливается, если `/proc/version` содержит `microsoft` или `WSL`), не для не-Debian систем и не для i386.
 
 ## Требования
@@ -266,7 +266,7 @@ Cloud VM / Yandex Cloud:
 - [README](../README.md) — обзор всех скриптов репозитория и [Версии и выпуски](../README.md#версии-и-выпуски)
 - [Вся документация](README.md)
 - [VPS](README_VPS.md) — оптимизация VPS после перехода на Debian 13
-- [AmneziaVPN host](README_AMNEZIA_HOST.md) — подготовка хоста под AmneziaVPN
+- [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) — подготовка чистого хоста под VPN-сервисы
 - [Mini PC](README_MINI_PC.md) — настройка mini-PC после обновления
 - [WSL2](README_WSL2.md) — настройка среды WSL2 (этот скрипт в WSL2 не работает)
 - [Устройство репозитория](ARCHITECTURE.md) — как устроен скрипт и его тесты (`tests/test_upgrade_to_debian13.sh`)

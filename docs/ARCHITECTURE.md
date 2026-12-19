@@ -9,7 +9,7 @@
 - [Структура каталогов](#структура-каталогов)
 - [Как связаны скрипты, lib, тесты и CI](#как-связаны-скрипты-lib-тесты-и-ci)
 - [Анатомия optimize_vps.sh, optimize_mini_pc.sh и optimize_wsl2.sh](#анатомия-optimize_vpssh-optimize_mini_pcsh-и-optimize_wsl2sh)
-- [Чем отличаются optimize_amnezia_host.sh и upgrade-to-debian13.sh](#чем-отличаются-optimize_amnezia_hostsh-и-upgrade-to-debian13sh)
+- [Чем отличаются optimize_vps_universal.sh и upgrade-to-debian13.sh](#чем-отличаются-optimize_vps_universalsh-и-upgrade-to-debian13sh)
 - [lib/common.sh](#libcommonsh)
 - [lib/tui.sh](#libtuish)
 - [Шаблоны безопасности](#шаблоны-безопасности)
@@ -21,7 +21,7 @@
 
 | Путь | Что это |
 |---|---|
-| `optimize_vps.sh`, `optimize_amnezia_host.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh` | Скрипты настройки Debian 12/13; каждый работает одним файлом |
+| `optimize_vps.sh`, `optimize_vps_universal.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh` | Скрипты настройки Debian 12/13; каждый работает одним файлом |
 | `upgrade-to-debian13.sh` | Обновление Debian 11/12 до 13; от `lib/` не зависит |
 | `lib/common.sh` | Общие функции `common_*`: deb822, APT, пользователи и sudoers, время, временные каталоги, закрепленные загрузки, Fish и Bash, SSH |
 | `lib/tui.sh` | Функции `tui_*`: установка `gum`, выбор backend, вопросы и списки |
@@ -59,20 +59,20 @@ flowchart TD
 1. **Заголовок.** `#!/bin/bash`, `export LC_ALL=C` и `LANG=C`, `set -e` (`optimize_wsl2.sh`: `set -Eeuo pipefail`), цвета, `LOG_FILE` (`/var/log/vps_optimization.log`). `SCRIPT_VERSION` (VPS 3.0.0, mini-PC 2.0.0, WSL2 4.1.0) печатает `--help`; `tests/test_repository_hygiene.sh` сверяет его с таблицей «Какой скрипт выбрать» в README.
 2. **`SCRIPT_DIR`.** Каталог скрипта через `readlink -f "${BASH_SOURCE[0]}"`; если каталога нет (запуск из `<(curl ...)`), берется `pwd -P`.
 3. **Подключение `lib/`.** `source "$SCRIPT_DIR/lib/common.sh"` и `source "$SCRIPT_DIR/lib/tui.sh"`, только если файл читается (сразу после `SCRIPT_DIR`).
-4. **Встроенные копии.** Группы вида `if ! declare -F <первая функция группы> >/dev/null; then ... fi` сразу за подключением `lib/` (в VPS это около 1500 строк, последняя группа — `tui_detect_backend`): если `lib/` подключен, копии не определяются; если нет — определяются. Групп: VPS 9, mini-PC 9, WSL2 7, Amnezia 6. Тела функций в копиях совпадают с `lib/`; сдвигать отступы heredoc внутри них нельзя — изменится текст, который они пишут.
+4. **Встроенные копии.** Группы вида `if ! declare -F <первая функция группы> >/dev/null; then ... fi` сразу за подключением `lib/` (в VPS это около 1500 строк, последняя группа — `tui_detect_backend`): если `lib/` подключен, копии не определяются; если нет — определяются. Групп: VPS 9, mini-PC 9, WSL2 7, универсальный хост 6. Тела функций в копиях совпадают с `lib/`; сдвигать отступы heredoc внутри них нельзя — изменится текст, который они пишут.
 5. **Помощники вывода.** `log`, `warn`, `error`, `info`, `progress`, `section` (после копий `lib/`) определяет скрипт, не `lib/`: функции `lib/` зовут их и рассчитывают, что они есть.
 6. **`print_usage` и `optimize_main`.** Все шаги лежат в теле `optimize_main()`, тело оставлено в колонке верхнего уровня, чтобы heredoc-шаблоны не сдвигались. Первое, что делает `optimize_main`: `case "${1:-}"` — `-h|--help` печатает справку и выходит с кодом 0 (без root и без изменений), пустой аргумент пропускается, любой другой — `Unknown argument`, код 2. Затем проверка root (`exit 1`).
 7. **Хвост файла.** `if [[ "${OPTIMIZE_SOURCE_ONLY:-0}" == "1" ]]; then return 0 2>/dev/null || exit 0; fi` и последней строкой `optimize_main "$@"`. С `OPTIMIZE_SOURCE_ONLY=1` файл можно `source` без запуска шагов — так его загружают тесты. Поскольку bash читает функцию целиком до выполнения, оборванная загрузка (`bash <(curl ...)` при обрыве сети) заканчивается синтаксической ошибкой раньше, чем до вызова `optimize_main`, и ничего не меняет; это проверяет `tests/test_truncated_download.sh`.
 
-Шаги внутри `optimize_main` по порядку: проверка root и версии Debian (`is_supported_debian_version` — обертка над `common_is_supported_debian_version`, принимает только 12 и 13), вопросы через `tui_*`, затем пакеты, ядро, пользователь, sysctl, Fish, Docker, SSH, firewall и итог. Какие именно — в руководстве скрипта ([VPS](README_VPS.md), [Mini PC](README_MINI_PC.md), [WSL2](README_WSL2.md)).
+Шаги внутри `optimize_main` по порядку: проверка root и версии Debian (`is_supported_debian_version` — обертка над `common_is_supported_debian_version`, принимает только 12 и 13), вопросы через `tui_*`, затем пакеты, ядро, пользователь, sysctl, Fish, Docker, SSH, firewall и итог. Какие именно — в руководствах скриптов ([VPS](README_VPS.md), [универсальный хост](README_VPS_UNIVERSAL.md), [Mini PC](README_MINI_PC.md), [WSL2](README_WSL2.md)).
 
-## Чем отличаются optimize_amnezia_host.sh и upgrade-to-debian13.sh
+## Чем отличаются optimize_vps_universal.sh и upgrade-to-debian13.sh
 
-`optimize_amnezia_host.sh`:
+`optimize_vps_universal.sh`:
 
-- `#!/usr/bin/env bash`, `set -euo pipefail`, `SCRIPT_VERSION="0.3.0"`, `LOG_FILE=/var/log/amnezia_host_optimization.log`.
-- Подключает только `lib/common.sh` (TUI нет: все параметры передаются флагами). Копии `lib/` — те же группы `if ! declare -F`.
-- Точка входа — `main()` (строка 1904): сначала `parse_args` (`--user`, `--ssh-port`, `--firewall-phase`, `--yes`, `--help` и другие, см. [руководство](README_AMNEZIA_HOST.md); неизвестный флаг — код 1), затем проверка root, `/etc/os-release`, версия Debian, подтверждение и шаги. Хвост такой же: guard `OPTIMIZE_SOURCE_ONLY=1`, последней строкой `main "$@"`.
+- `#!/usr/bin/env bash`, `set -Eeuo pipefail`, `SCRIPT_VERSION="1.0.0"`, `LOG_FILE=/var/log/vps_universal_optimization.log`.
+- Подключает только `lib/common.sh` (TUI нет: параметры и профили передаются флагами). Встроенные копии `lib/` — 6 групп `if ! declare -F`: локали/шаблоны/sudoers, APT, время, временные каталоги/загрузки, ключ Docker, SSH-сверка; копий Fish/Starship/Go/fnm нет.
+- Точка входа — `optimize_main()`: `parse_args` (`--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--qdisc`, `--tproxy`, `--yes`, `--version`, `--help` и другие, см. [руководство](README_VPS_UNIVERSAL.md); неизвестный аргумент — код 2, `--help`/`--version` выходят до проверки root), затем проверка root (`if [[ $EUID -ne 0 ]]`) и `optimize_run_steps`: пользователь, пакеты, локали, Backports, unattended-upgrades, swap, Docker, sysctl, Fail2Ban, journald, SSH, nftables и сводка. Хвост такой же: guard `OPTIMIZE_SOURCE_ONLY=1`, последней строкой `optimize_main "$@"`.
 
 `upgrade-to-debian13.sh`:
 
@@ -107,10 +107,11 @@ flowchart TD
 
 ## Шаблоны безопасности
 
-- **SSH hardening через drop-in `00-*.conf`.** sshd для большинства ключевых слов берет первое прочитанное значение, а Debian подключает `/etc/ssh/sshd_config.d/*.conf` по имени раньше своих строк. Поэтому drop-in называется `00-optimize-hardening.conf` (VPS, mini-PC) или `00-amnezia-host-hardening.conf` (Amnezia), а drop-in прежних версий `99-hardening.conf` распознается `common_sshd_legacy_dropin_is_ours` и убирается. Порядок: сохранить прежний drop-in во временный файл, записать новый, `sshd -t`, затем `common_sshd_effective_mismatches` по `sshd -T`; при любом расхождении drop-in возвращается (`restore_ssh_hardening_dropin` в VPS, `revert_ssh_hardening_dropin` в mini-PC и Amnezia) и sshd не перезапускается. Тест: `tests/test_ssh_helpers.sh`, `tests/test_vps.sh`, `tests/test_mini_pc.sh`.
+- **SSH hardening через drop-in `00-*.conf`.** sshd для большинства ключевых слов берет первое прочитанное значение, а Debian подключает `/etc/ssh/sshd_config.d/*.conf` по имени раньше своих строк. Поэтому drop-in называется `00-optimize-hardening.conf` (VPS, mini-PC) или `00-vps-universal-hardening.conf` (универсальный хост), а drop-in прежних версий `99-hardening.conf` и `00/99-amnezia-host-hardening.conf` распознаются `common_sshd_legacy_dropin_is_ours` и убираются. Порядок: сохранить прежний drop-in во временный файл, записать новый, `sshd -t`, затем `common_sshd_effective_mismatches` по `sshd -T`; при любом расхождении drop-in возвращается (`restore_ssh_hardening_dropin` в VPS, `revert_ssh_hardening_dropin` в mini-PC и универсальном хосте) и sshd не перезапускается. Тест: `tests/test_ssh_helpers.sh`, `tests/test_vps.sh`, `tests/test_mini_pc.sh`, `tests/test_vps_universal.sh`.
 - **Атомарный sudoers.** Любой файл в `/etc/sudoers.d/` пишется через `common_safe_write_sudoers <файл> <содержимое>`: временный файл с точкой в имени в том же каталоге (sudo такие файлы не читает), `chmod 440`, `visudo -cf`; при ошибке синтаксиса — код 2 и временный файл удален, прежний файл не тронут; при успехе — `mv -fT`. Тест: `tests/test_common_helpers.sh`.
 - **Закрепленные загрузки.** Все сторонние файлы (starship, fnm, go, cuda-keyring, gum) и ключи APT (docker, nvidia-container-toolkit) закреплены в репозитории версией и SHA-256 или отпечатком; `common_fetch_verified` скачивает во временный каталог рядом с целью и переносит файл только при совпадении суммы. Новая версия — новые суммы в `common_pinned_download`, `common_apt_key_pin` или `tui_gum_sha256`. Тест: `tests/test_downloads.sh`.
 - **Бэкапы и фазы в `upgrade-to-debian13.sh`.** До изменений: копии APT, dpkg, `/etc/ssh`, `authorized_keys`, firewall в `/root/upgrade-backup-<TS>/`; при сбое обязательной копии — остановка. Каждый перенос файла идет в манифест шага; фаза `sources` дает команду возврата по манифесту, фаза `packages` — нет. После каждого шага: `sshd -t`, сервис `ssh`, порты из `sshd -T`. Подробно — [README_UPGRADE.md](README_UPGRADE.md). Тест: `tests/test_upgrade_to_debian13.sh`.
+- **nftables универсального хоста.** `/etc/nftables.conf` рендерится во временный файл, проверяется `nft -c -f`, применяется `nft -f`; при ошибке применения файл восстанавливается из временной копии и прежняя конфигурация применяется снова. Управляется только таблица `inet vps_universal`, input `drop`, профили задают порты/ESP/forwarding; UFW и `iptables-legacy` не используются. Тест: `tests/test_vps_universal.sh`.
 - **Оборванная загрузка.** Шаги только из `optimize_main`/`main`, вызванных последней строкой. Тест: `tests/test_truncated_download.sh`.
 
 ## Тесты
@@ -145,7 +146,7 @@ bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'
 | `test_ssh_helpers.sh` | Сверка с `sshd -T`, распознавание прежних drop-in |
 | `test_locale_configuration.sh` | Генерация локалей `en_US`/`ru_RU` |
 | `test_tui_helpers.sh` | `lib/tui.sh` при чистом окружении |
-| `test_vps.sh`, `test_mini_pc.sh`, `test_amnezia_host_profile.sh`, `test_wsl2.sh` | Поведение шагов конкретного скрипта: лимиты, бэкапы конфигов, SSH hardening, swap, Samba, firewall; в WSL2 — ssh-agent через `/etc/profile.d/wsl2-ssh-agent.sh` и копия `wsl.conf` |
+| `test_vps.sh`, `test_mini_pc.sh`, `test_vps_universal.sh`, `test_wsl2.sh` | Поведение шагов конкретного скрипта: лимиты, бэкапы конфигов, SSH hardening, swap, Samba, firewall; у универсального хоста — профили, адаптивный sysctl, nftables с проверкой/откатом, opt-in swap и Docker; в WSL2 — ssh-agent через `/etc/profile.d/wsl2-ssh-agent.sh` и копия `wsl.conf` |
 | `test_upgrade_to_debian13.sh` | Аргументы, порты SSH, бэкап, манифесты и подсказки по фазам, deb822 и `.list`, права файлов, проверки SSH |
 
 Быстрый сигнал на одну правку: `bash -n <файл>` и `bash tests/<затронутый тест>.sh`. `bash -n a.sh b.sh` проверяет только `a.sh`: остальные файлы становятся его аргументами.

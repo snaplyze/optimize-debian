@@ -446,7 +446,7 @@ nvidia-smi                   # не найден: обновите драйве�
 
 ### Ошибка setlocale при входе
 
-Скрипт генерирует `en_US.UTF-8` и `ru_RU.UTF-8` и не задает `LC_ALL`. Если клиент передает другую локаль, добавьте ее в `/etc/locale.gen` и выполните `locale-gen`; подробнее — раздел «Решение проблем» в [руководстве по хосту AmneziaVPN](README_AMNEZIA_HOST.md).
+Скрипт генерирует `en_US.UTF-8` и `ru_RU.UTF-8` и не задает `LC_ALL`. Если клиент передает другую локаль, добавьте ее в `/etc/locale.gen` и выполните `locale-gen`; подробнее — раздел «Решение проблем» в [руководстве по универсальному VPN-хосту](README_VPS_UNIVERSAL.md).
 
 ### Скрипт остановился: `Script failed at line N`
 
@@ -458,5 +458,5 @@ nvidia-smi                   # не найден: обновите драйве�
 - [Вся документация](README.md) — оглавление `docs/`.
 - [Устройство репозитория](ARCHITECTURE.md) — встроенные копии `lib/`, `optimize_main`, тесты и CI.
 - [Обновление до Debian 13](README_UPGRADE.md) — для серверов, не для WSL2.
-- [Оптимизация VPS](README_VPS.md), [мини-ПК](README_MINI_PC.md), [хост AmneziaVPN](README_AMNEZIA_HOST.md) — другие профили с тем же Fish + Starship (VPS и мини-ПК — также Go и fnm).
+- [Оптимизация VPS](README_VPS.md), [универсальный VPN-хост](README_VPS_UNIVERSAL.md), [мини-ПК](README_MINI_PC.md) — другие профили репозитория.
 - [CHANGELOG](../CHANGELOG.md), [CONTRIBUTING](../CONTRIBUTING.md), [SECURITY](../SECURITY.md), [LICENSE](../LICENSE) (MIT).

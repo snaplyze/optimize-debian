@@ -77,7 +77,7 @@ test_optimizer_scripts_source_without_lib_directory() {
     tmp_dir="$(mktemp -d)"
     trap 'rm -rf "${tmp_dir:-}"' RETURN
 
-    for script in optimize_wsl2.sh optimize_vps.sh optimize_mini_pc.sh optimize_amnezia_host.sh; do
+    for script in optimize_wsl2.sh optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh; do
         cp "$ROOT_DIR/$script" "$tmp_dir/$script"
         OPTIMIZE_SOURCE_ONLY=1 bash "$tmp_dir/$script"
     done
@@ -86,7 +86,7 @@ test_optimizer_scripts_source_without_lib_directory() {
 test_optimizer_scripts_source_from_process_substitution() {
     local script
 
-    for script in optimize_wsl2.sh optimize_vps.sh optimize_mini_pc.sh optimize_amnezia_host.sh; do
+    for script in optimize_wsl2.sh optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh; do
         SCRIPT="$ROOT_DIR/$script" OPTIMIZE_SOURCE_ONLY=1 bash -c 'source <(cat "$SCRIPT")'
     done
 }
@@ -115,7 +115,7 @@ test_embedded_tui_auto_backend_matches_gum_style() {
 test_optimizer_visual_shell_uses_clean_style() {
     local script
 
-    for script in optimize_wsl2.sh optimize_vps.sh optimize_mini_pc.sh optimize_amnezia_host.sh; do
+    for script in optimize_wsl2.sh optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh; do
         if grep -Eq '(echo|printf).*(╔|╚|║|┌|└|│|═{3,}|─{6,})' "$ROOT_DIR/$script"; then
             fail "$script should not render old box-drawing panels"
         fi
@@ -138,7 +138,7 @@ test_optimizer_visual_shell_uses_clean_style() {
 test_readme_lists_script_versions() {
     local script version
 
-    for script in optimize_vps.sh optimize_amnezia_host.sh optimize_mini_pc.sh optimize_wsl2.sh upgrade-to-debian13.sh; do
+    for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh upgrade-to-debian13.sh; do
         version="$(sed -nE 's/^(readonly )?SCRIPT_VERSION="([^"]+)"$/\2/p' "$ROOT_DIR/$script")"
         [ -n "$version" ] || fail "$script must set SCRIPT_VERSION"
         grep -Fq -- "| \`$script\` |" "$ROOT_DIR/README.md" || fail "README.md must list $script"

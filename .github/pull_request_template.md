@@ -10,7 +10,7 @@ Closes #
 
 ## Затронутые скрипты
 
-<!-- optimize_vps.sh, optimize_amnezia_host.sh, optimize_mini_pc.sh, optimize_wsl2.sh, upgrade-to-debian13.sh, lib/, tests/, docs/ -->
+<!-- optimize_vps.sh, optimize_vps_universal.sh, optimize_mini_pc.sh, optimize_wsl2.sh, upgrade-to-debian13.sh, lib/, tests/, docs/ -->
 
 ## Целевое окружение
 

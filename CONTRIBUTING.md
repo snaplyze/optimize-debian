@@ -35,7 +35,7 @@
 | Файл | Shebang и режим | Вывод |
 |---|---|---|
 | `optimize_vps.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh` | `#!/bin/bash`, `set -e` или `set -Eeuo pipefail` | `log`, `warn`, `error`, `info`, `progress`, `section` |
-| `optimize_amnezia_host.sh` | `#!/usr/bin/env bash`, `set -euo pipefail` | единые помощники чистого вывода |
+| `optimize_vps_universal.sh` | `#!/usr/bin/env bash`, `set -Eeuo pipefail` | единые помощники чистого вывода, флаги без интерактивного меню |
 | `upgrade-to-debian13.sh` | `#!/usr/bin/env bash`, `set -euo pipefail` | `log`, `warn`, `err` |
 
 - В новых скриптах — `#!/usr/bin/env bash` и `set -euo pipefail`.

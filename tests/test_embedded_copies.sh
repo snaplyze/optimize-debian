@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPTS=(optimize_vps.sh optimize_amnezia_host.sh optimize_mini_pc.sh optimize_wsl2.sh)
+SCRIPTS=(optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh)
 LIBS=(lib/common.sh lib/tui.sh)
 
 TEST_DIR="$(mktemp -d)"

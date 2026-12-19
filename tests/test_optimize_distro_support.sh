@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPTS=(optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh optimize_amnezia_host.sh)
+SCRIPTS=(optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh)
 
 TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
@@ -167,15 +167,17 @@ test_project_conventions_contract() {
     for script in "${SCRIPTS[@]}"; do
         grep -q 'net\.ipv4\.conf\.all\.rp_filter = 2' "$ROOT_DIR/$script" || fail "$script must keep net.ipv4.conf.all.rp_filter = 2"
         grep -q 'net\.ipv4\.conf\.default\.rp_filter = 2' "$ROOT_DIR/$script" || fail "$script must keep net.ipv4.conf.default.rp_filter = 2"
-        grep -q 'exec fish' "$ROOT_DIR/$script" || fail "$script must switch interactive bash sessions to fish"
-        grep -q 'preset nerd-font-symbols' "$ROOT_DIR/$script" || fail "$script must use the Starship nerd-font-symbols preset"
         grep -q 'common_render_docker_debian_source ' "$ROOT_DIR/$script" || fail "$script must render docker.sources with the shared helper"
         if grep -nE '(>|tee|install|cp|mv)[^|#]*sudoers\.d/' "$ROOT_DIR/$script" | grep -v 'mktemp'; then
             fail "$script must write /etc/sudoers.d only through common_safe_write_sudoers"
         fi
         grep -q 'common_safe_write_sudoers "' "$ROOT_DIR/$script" || fail "$script must configure sudo through common_safe_write_sudoers"
     done
-    for script in optimize_vps.sh optimize_mini_pc.sh optimize_amnezia_host.sh; do
+    for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
+        grep -q 'exec fish' "$ROOT_DIR/$script" || fail "$script must switch interactive bash sessions to fish"
+        grep -q 'preset nerd-font-symbols' "$ROOT_DIR/$script" || fail "$script must use the Starship nerd-font-symbols preset"
+    done
+    for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh; do
         grep -q 'backend = systemd' "$ROOT_DIR/$script" || fail "$script must read fail2ban logs from journald (backend = systemd)"
         grep -q 'common_render_debian_backports_source ' "$ROOT_DIR/$script" || fail "$script must render the Backports source with the shared helper"
     done
@@ -307,39 +309,11 @@ test_forbidden_patterns_hygiene() {
     fi
 }
 
-# The templates are cut out of the script text and parsed by fish.
-test_generated_fish_config_templates_parse() {
-    if ! command -v fish >/dev/null 2>&1; then
-        printf 'SKIP: generated config.fish templates are not parsed: fish is not installed\n'
-        return 0
-    fi
-
-    local tmp_dir script=optimize_amnezia_host.sh
-    tmp_dir=$(mktemp -d)
-    trap 'rm -rf "$tmp_dir"' RETURN
-
-    # The vps, mini and wsl2 configs come from common_render_fish_config (tests/test_shell_config.sh);
-    # Amnezia keeps its own template.
-    awk '
-        /config\.fish.*<<.*FISH/ { inside=1; next }
-        inside && /^FISH.*EOF$/ { inside=0; exit }
-        inside { print }
-    ' "$ROOT_DIR/$script" > "$tmp_dir/$script.fish"
-
-    [ -s "$tmp_dir/$script.fish" ] || \
-        fail "$script should contain a generated config.fish template"
-    fish -n "$tmp_dir/$script.fish" || \
-        fail "$script generated config.fish template should parse as fish"
-
-    rm -rf "$tmp_dir"
-    trap - RETURN
-}
-
 test_apt_settings_ignore_environment() {
     local script
     # The scripts run as root through `bash <(curl ...)`, which keeps the caller's environment:
     # COMMON_APT_UPDATE_CHECK names a command to run, so none of these may come from it.
-    for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh optimize_amnezia_host.sh; do
+    for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh; do
         SCRIPT_ROOT="$ROOT_DIR" SCRIPT_NAME="$script" COMMON_APT_UPDATE_CHECK=/bin/false \
             COMMON_APT_LOCK_TIMEOUT=1 COMMON_APT_UPDATE_ATTEMPTS=1 COMMON_APT_UPDATE_RETRY_DELAY=0 \
             COMMON_APT_INDEX_FRESH=1 bash -c '
@@ -352,7 +326,7 @@ test_apt_settings_ignore_environment() {
                 exit 1
             }
             case "$SCRIPT_NAME:$COMMON_APT_UPDATE_CHECK" in
-                optimize_wsl2.sh:wsl_apt_update_check|optimize_vps.sh:|optimize_mini_pc.sh:|optimize_amnezia_host.sh:) ;;
+                optimize_wsl2.sh:wsl_apt_update_check|optimize_vps.sh:|optimize_vps_universal.sh:|optimize_mini_pc.sh:) ;;
                 *) printf "FAIL: %s: COMMON_APT_UPDATE_CHECK=%s\n" "$SCRIPT_NAME" "$COMMON_APT_UPDATE_CHECK" >&2; exit 1 ;;
             esac
         '
@@ -365,7 +339,7 @@ test_apt_helpers_replace_old_implementations() {
     # The APT, APT sources and time-sync helpers live in lib/common.sh (tests/test_apt_helpers.sh,
     # tests/test_time_sync.sh) and are embedded in the scripts (tests/test_embedded_copies.sh);
     # no script keeps its own variant.
-    for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh optimize_amnezia_host.sh; do
+    for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh; do
         if grep -nE 'fuser|wait_for_dpkg_lock|run_apt_update_with_diagnostics|apt_update_once|(^|[^_a-z])(safe_install|package_available)\b' "$ROOT_DIR/$script"; then
             fail "$script must use the common_apt_* / common_safe_install helpers only"
         fi
@@ -381,7 +355,7 @@ test_apt_source_changes_reset_the_index_mark() {
     # common_apt_update refreshes the index once per run, so after the
     # script changes APT sources or keys, common_apt_sources_changed must come before the next
     # refresh or installation, or the new repository stays invisible.
-    for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh optimize_amnezia_host.sh; do
+    for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh; do
         bad="$(awk '
             /^[[:space:]]*#/ { next }
             /common_apt_sources_changed/ { pending = 0; next }
@@ -440,7 +414,6 @@ main() {
     test_project_conventions_contract
     test_flat_step_regression_contracts
     test_forbidden_patterns_hygiene
-    test_generated_fish_config_templates_parse
     test_apt_settings_ignore_environment
     test_apt_helpers_replace_old_implementations
     test_apt_source_changes_reset_the_index_mark

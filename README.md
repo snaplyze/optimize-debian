@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img src="docs/assets/banner-light.svg" alt="optimize-debian: настройка Debian 12/13 одной командой для VPS, AmneziaVPN, мини-ПК и WSL2 и обновление Debian 11/12 до 13; проверки sshd -T, visudo -cf, SHA-256 загрузок и sysctl BBR + fq" width="100%">
+    <img src="docs/assets/banner-light.svg" alt="optimize-debian: настройка Debian 12/13 одной командой для VPS, универсального VPN-хоста, мини-ПК и WSL2 и обновление Debian 11/12 до 13; проверки sshd -T, visudo -cf, SHA-256 загрузок и sysctl BBR + fq" width="100%">
   </picture>
 </p>
 
@@ -12,7 +12,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/Debian-12%20%7C%2013-A81D33" alt="Debian 12 | 13"></a>
 </p>
 
-Bash-скрипты, которые настраивают чистую Debian 12/13 под VPS, хост AmneziaVPN, мини-ПК Intel N5095 и WSL2 и обновляют Debian 11/12 до 13. Каждый скрипт — один файл: его запускают от root на целевой машине одной командой, а что именно он меняет, описано в руководстве.
+Bash-скрипты, которые настраивают чистую Debian 12/13 под VPS, универсальный VPN-хост, мини-ПК Intel N5095 и WSL2 и обновляют Debian 11/12 до 13. Каждый скрипт — один файл: его запускают от root на целевой машине одной командой, а что именно он меняет, описано в руководстве.
 
 [Какой скрипт выбрать](#какой-скрипт-выбрать) · [Быстрый старт](#быстрый-старт) · [Как работает скрипт](#как-работает-скрипт) · [Возможности](#возможности) · [Безопасность](#безопасность) · [Версии и выпуски](#версии-и-выпуски) · [Документация](#документация) · [Решение частых проблем](#решение-частых-проблем) · [Участие в разработке](#участие-в-разработке) · [Лицензия](#лицензия)
 
@@ -21,14 +21,14 @@ Bash-скрипты, которые настраивают чистую Debian 1
 | Скрипт | Для чего | Debian | Версия скрипта | Руководство |
 |---|---|---|---|---|
 | `optimize_vps.sh` | VPN-сервер на VPS с 1–4 GB RAM: ядро Debian Backports, sysctl под 10 Гбит/с, Fish + Starship, Go, Node.js/fnm, Docker, закалка SSH, Fail2Ban, UFW | 12, 13 | 3.0.0 | [руководство](docs/README_VPS.md) |
-| `optimize_amnezia_host.sh` | Хост под AmneziaVPN self-hosted: только база для приложения Amnezia, параметры флагами, firewall в две фазы | 12, 13 | 0.3.0 | [руководство](docs/README_AMNEZIA_HOST.md) |
+| `optimize_vps_universal.sh` | Универсальный VPN-хост: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap и Docker | 12, 13 | 1.0.0 | [руководство](docs/README_VPS_UNIVERSAL.md) |
 | `optimize_mini_pc.sh` | Домашний и медиасервер на Intel N5095: ядро Debian Backports, Intel QuickSync, Samba, Docker, Fish + Starship | 12, 13 | 2.0.0 | [руководство](docs/README_MINI_PC.md) |
 | `optimize_wsl2.sh` | WSL2 для разработки и ML: systemd в `wsl.conf`, Fish + Starship, Go, Node.js/fnm, Docker, NVIDIA Container Toolkit и CUDA | 12, 13 | 4.1.0 | [руководство](docs/README_WSL2.md) |
 | `upgrade-to-debian13.sh` | Обновление серверной Debian до 13 с бэкапом и проверкой SSH после каждого шага; не для WSL2 | 11, 12 | 2.0.3 | [руководство](docs/README_UPGRADE.md) |
 
 Версия скрипта — значение `SCRIPT_VERSION` в его коде; `bash <скрипт> --help` печатает ее без root. Четыре `optimize_*.sh` при запуске проверяют версию Debian и на любой другой завершаются сразу.
 
-Все `optimize_*.sh` при настройке локалей генерируют `en_US.UTF-8` и `ru_RU.UTF-8`, чтобы SSH-сессии с английским или русским окружением работали без предупреждений `setlocale`. Amnezia-профиль делает это автоматически, сохраняя системный язык; в Mini PC и WSL2 шаг можно отключить. Выбор языка в VPS, Mini PC и WSL2 задает значение по умолчанию через `update-locale`, без постоянного `LC_ALL`. Для уже настроенного сервера см. [исправление ошибки локали](docs/README_AMNEZIA_HOST.md#ошибка-setlocale-при-входе-по-ssh).
+Все `optimize_*.sh` при настройке локалей генерируют `en_US.UTF-8` и `ru_RU.UTF-8`, чтобы SSH-сессии с английским или русским окружением работали без предупреждений `setlocale`. Универсальный профиль делает это автоматически, сохраняя системный язык; в Mini PC и WSL2 шаг можно отключить. Выбор языка в VPS, Mini PC и WSL2 задает значение по умолчанию через `update-locale`, без постоянного `LC_ALL`. Для уже настроенного сервера см. [исправление ошибки локали](docs/README_VPS_UNIVERSAL.md#ошибка-setlocale-при-входе-по-ssh).
 
 ## Быстрый старт
 
@@ -52,7 +52,7 @@ chmod +x optimize_vps.sh
 sudo ./optimize_vps.sh
 ```
 
-### AmneziaVPN host
+### Универсальный VPN-хост
 
 ```bash
 # Целевой пользователь: без --user это пользователь, запустивший sudo (SUDO_USER);
@@ -60,28 +60,27 @@ sudo ./optimize_vps.sh
 # Задайте имя оператора один раз (замените ops на свое):
 OPERATOR=ops
 
-# Быстрый запуск (bash + curl, под root)
-bash <(curl -fsSL https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_amnezia_host.sh) --user "$OPERATOR" --yes
+# Быстрый запуск (bash + curl, под root): база только с SSH
+bash <(curl -fsSL https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_vps_universal.sh) --user "$OPERATOR" --yes
 
-# Или скачайте и запустите минимальный host baseline
-wget https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_amnezia_host.sh
-chmod +x optimize_amnezia_host.sh
+# Или скачайте и запустите
+wget https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_vps_universal.sh
+chmod +x optimize_vps_universal.sh
+sudo ./optimize_vps_universal.sh --yes
 
-# Рекомендуемый путь: подготовить host и сразу поставить vanilla Docker CE
-sudo ./optimize_amnezia_host.sh --yes
+# Профиль WireGuard: 51820/udp, forwarding и NAT (сам WireGuard ставится отдельно)
+sudo ./optimize_vps_universal.sh --profile wireguard --yes
 
 # Если пользователя нет, его можно создать сразу
-sudo ./optimize_amnezia_host.sh --user "$OPERATOR" --create-user \
+sudo ./optimize_vps_universal.sh --user "$OPERATOR" --create-user \
   --ssh-public-key 'ssh-ed25519 AAAA... your-key' --yes
 
-# Если swap уже настроен отдельно, можно пропустить его создание
-sudo ./optimize_amnezia_host.sh --skip-swap --yes
+# Docker CE только по флагу --docker; swap по умолчанию не создается
+sudo ./optimize_vps_universal.sh --docker --yes
+sudo ./optimize_vps_universal.sh --swap-size-gb 2 --yes
 
-# Альтернатива: оставить установку Docker самому приложению Amnezia
-sudo ./optimize_amnezia_host.sh --skip-docker --yes
-
-# После того как AmneziaWG закреплен на 8443/udp, можно ужесточить firewall
-sudo ./optimize_amnezia_host.sh --firewall-phase locked --yes
+# Другие профили и порты: amnezia, xray, openvpn, ipsec, docker, --allow tcp:PORT/udp:PORT
+sudo ./optimize_vps_universal.sh --profile xray --tproxy --yes
 ```
 
 ### Mini PC
@@ -146,27 +145,28 @@ flowchart TD
     F -->|сошлось| G["Итог, лог,<br>предложение reboot"]
 ```
 
-Так работают `optimize_mini_pc.sh` и `optimize_wsl2.sh` (WSL2 дополнительно проверяет, что это WSL; ядра, swap, UFW, Fail2Ban и закалки SSH у него нет — какие шаги есть у каждого скрипта, см. [Возможности](#возможности)). `optimize_vps.sh` меню компонентов не показывает: он спрашивает имя пользователя, ключ SSH, имя хоста, локаль и часовой пояс, ждет Enter после проверки входа по SSH, остальные шаги идут все. `optimize_amnezia_host.sh` берет параметры из флагов, подтверждает запуск (без `--yes`) и выполняет один фиксированный проход `main`. `upgrade-to-debian13.sh` идет своим маршрутом: проверки, бэкап в `/root/upgrade-backup-<TS>/`, шаги `11 -> 12` и `12 -> 13` с проверкой `sshd -t` и портов SSH после каждого, лог в `/var/log/debian-upgrade/`.
+Так работают `optimize_mini_pc.sh` и `optimize_wsl2.sh` (WSL2 дополнительно проверяет, что это WSL; ядра, swap, UFW, Fail2Ban и закалки SSH у него нет — какие шаги есть у каждого скрипта, см. [Возможности](#возможности)). `optimize_vps.sh` меню компонентов не показывает: он спрашивает имя пользователя, ключ SSH, имя хоста, локаль и часовой пояс, ждет Enter после проверки входа по SSH, остальные шаги идут все. `optimize_vps_universal.sh` берет параметры из флагов и профилей, подтверждает запуск (без `--yes`) и выполняет один фиксированный проход `optimize_run_steps` через `optimize_main`. `upgrade-to-debian13.sh` идет своим маршрутом: проверки, бэкап в `/root/upgrade-backup-<TS>/`, шаги `11 -> 12` и `12 -> 13` с проверкой `sshd -t` и портов SSH после каждого, лог в `/var/log/debian-upgrade/`.
 
 TUI: основной backend — Charmbracelet `gum`; если его нет, он скачивается с проверкой SHA-256, а при неудаче используется plain Bash prompt. `dialog` и `whiptail` не выбираются автоматически и доступны только через явный `TUI_BACKEND=dialog|whiptail`.
 
 ## Возможности
 
-| Возможность | VPS | Amnezia | Mini PC | WSL2 |
+| Возможность | VPS | Универсальный | Mini PC | WSL2 |
 |---|:---:|:---:|:---:|:---:|
 | Ядро Debian Backports на Debian 12 | ✅ | ✅ `--kernel-backports` | ✅ | — |
-| Fish + Starship (`nerd-font-symbols`), `/bin/bash` остается login shell | ✅ | ✅ | ✅ | ✅ |
-| sysctl: BBR + fq, Loose `rp_filter = 2` | ✅ | ✅ | ✅ | ✅ |
-| Буферы `rmem_max`/`wmem_max` | до 64 MB | 32–64 MB | 32 MB | 64 MB |
-| Docker CE + Compose plugin | ✅ | ✅ vanilla | ✅ | ✅ |
+| Fish + Starship (`nerd-font-symbols`), `/bin/bash` остается login shell | ✅ | — | ✅ | ✅ |
+| sysctl: BBR + `fq`/`fq_codel`, Loose `rp_filter = 2` | ✅ | ✅ адаптивно по RAM | ✅ | ✅ |
+| Буферы `rmem_max`/`wmem_max` | до 64 MB | 16–32 MB | 32 MB | 64 MB |
+| Docker CE + Compose plugin | ✅ | ✅ только `--docker` | ✅ | ✅ |
 | Закалка SSH: drop-in `00-*.conf`, проверка `sshd -T` | ✅ | ✅ | ✅ | — |
 | Fail2Ban (`backend = systemd`, `python3-systemd`) | ✅ | ✅ | ✅ | — |
-| UFW | ✅ | ✅ две фазы | ✅ | — |
-| UFW: `DEFAULT_FORWARD_POLICY="ACCEPT"` для VPN | ✅ | ✅ | — | — |
-| Swap-файл | по RAM | 2 GB | 4 GB при 12 GB+ RAM | — |
+| Firewall | UFW | nftables, input drop | UFW | — |
+| Профили портов и forward/NAT | — | ✅ | — | — |
+| Swap-файл | по RAM | только `--swap-size-gb` | 4 GB при 12 GB+ RAM | — |
 | Синхронизация времени (существующий NTP или `systemd-timesyncd`) | ✅ | ✅ | ✅ | — |
 | Локали `en_US.UTF-8` + `ru_RU.UTF-8` | ✅ | ✅ | ✅ | ✅ |
-| Автообновления безопасности (`unattended-upgrades`) | ✅ | — | ✅ | ✅ |
+| Автообновления безопасности (`unattended-upgrades`) | ✅ | ✅ | ✅ | ✅ |
+| Лимит journald | ✅ | ✅ по флагу | ✅ | ✅ |
 | CPU governor `schedutil` | ✅ | — | ✅ | — |
 | Go (закрепленная версия, SHA-256) | ✅ | — | ✅ | ✅ |
 | Node.js LTS через fnm | ✅ | — | ✅ | ✅ |
@@ -180,6 +180,7 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 ## Безопасность
 
 - Закалка SSH пишется в drop-in `/etc/ssh/sshd_config.d/00-*.conf`: sshd берет первое прочитанное значение, поэтому `50-cloud-init.conf` с `PasswordAuthentication yes` ее не отменяет. После `sshd -t` действующие значения сверяются через `sshd -T`; при расхождении drop-in снимается и sshd не перезапускается.
+- `optimize_vps_universal.sh` пишет firewall только в nftables: проверяет правила `nft -c -f` до записи `/etc/nftables.conf`, заменяет только таблицу `inet vps_universal` и восстанавливает прежний файл, если `nft -f` не применился. UFW и `iptables-legacy` не используются.
 - Файлы `/etc/sudoers.d/*` пишутся через временный файл с проверкой `visudo -cf`; при ошибке прежний файл остается без изменений.
 - Starship 1.27.0 (на Debian 13 — пакет `starship` из Debian), fnm 1.39.0, Go 1.27.3, gum 0.17.0 и `cuda-keyring` 1.1-1 закреплены по версии и SHA-256, записанной в скрипте; при несовпадении установка отклоняется. Исключение — Node.js: текущий LTS ставит fnm с nodejs.org по HTTPS, версия и сумма в репозитории не закреплены.
 - Ключи репозиториев Docker и NVIDIA Container Toolkit принимаются только с закрепленным отпечатком основного ключа.
@@ -205,7 +206,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 
 ```bash
 # Текущая версия из main; чтобы скачать выпуск, замените main на его тег
-curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_amnezia_host.sh
+curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_vps_universal.sh
 curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_vps.sh
 curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_mini_pc.sh
 curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/optimize_wsl2.sh
@@ -216,7 +217,7 @@ curl -fsSLO https://raw.githubusercontent.com/snaplyze/optimize-debian/main/upgr
 
 - [docs/README.md](docs/README.md) — оглавление документации.
 - [docs/README_VPS.md](docs/README_VPS.md) — VPS: `optimize_vps.sh`.
-- [docs/README_AMNEZIA_HOST.md](docs/README_AMNEZIA_HOST.md) — хост AmneziaVPN: `optimize_amnezia_host.sh`.
+- [docs/README_VPS_UNIVERSAL.md](docs/README_VPS_UNIVERSAL.md) — универсальный VPN-хост: `optimize_vps_universal.sh`.
 - [docs/README_MINI_PC.md](docs/README_MINI_PC.md) — мини-ПК Intel N5095: `optimize_mini_pc.sh`.
 - [docs/README_WSL2.md](docs/README_WSL2.md) — WSL2: `optimize_wsl2.sh`.
 - [docs/README_UPGRADE.md](docs/README_UPGRADE.md) — обновление Debian 11/12 до 13: `upgrade-to-debian13.sh`.
