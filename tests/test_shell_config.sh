@@ -41,6 +41,9 @@ test_profiles_render() {
 
         # Shared parts: Starship in both shells, fnm hooks, and Fish for interactive Bash.
         grep -qF "starship init fish | source" <<<"$fish" || fail "$profile: Fish must start Starship"
+        grep -qF "zoxide init fish | source" <<<"$fish" || fail "$profile: Fish must load zoxide when available"
+        grep -qF "direnv hook fish | source" <<<"$fish" || fail "$profile: Fish must load direnv when available"
+        grep -qF "abbr -a -- ll 'eza -la --icons --git'" <<<"$fish" || fail "$profile: Fish must have the Noctalia eza abbreviation"
         has_line "$fish" "    fnm env --use-on-cd --shell fish | source" || fail "$profile: Fish must load fnm"
         has_line "$fish" 'alias ports="ss -tulpn"' || fail "$profile: Fish ports alias must use ss"
         has_line "$bashrc" "    exec fish" || fail "$profile: interactive Bash must switch to Fish"
@@ -71,8 +74,35 @@ test_profiles_render() {
     fi
 }
 
+test_terminal_profile_render() {
+    local starship kitty theme fonts atuin
+
+    starship="$(common_render_starship_config)" || fail "no Starship config"
+    kitty="$(common_render_kitty_config)" || fail "no kitty config"
+    theme="$(common_render_kitty_theme)" || fail "no kitty theme"
+    fonts="$(common_render_fontconfig)" || fail "no fontconfig config"
+    atuin="$(common_render_atuin_config)" || fail "no atuin config"
+
+    grep -qxF 'palette = "noctalia"' <<<"$starship" || fail "Starship must use the noctalia palette"
+    grep -qxF 'add_newline = false' <<<"$starship" || fail "Starship must disable add_newline"
+    grep -qxF '[palettes.noctalia]' <<<"$starship" || fail "Starship must define palettes.noctalia"
+    grep -qxF 'base      = "#101214"' <<<"$starship" || fail "Starship must use the LightGray base surface"
+    grep -qxF 'text      = "#e6e8ea"' <<<"$starship" || fail "Starship must use the LightGray text color"
+    grep -Fq 'JetBrainsMono Nerd Font Mono' <<<"$kitty" || fail "kitty must use JetBrainsMono Nerd Font Mono"
+    grep -qxF 'shell /usr/bin/fish' <<<"$kitty" || fail "kitty must start Fish"
+    grep -qxF 'include themes/noctalia.conf' <<<"$kitty" || fail "kitty must include the Noctalia theme"
+    grep -qxF 'background            #101214' <<<"$theme" || fail "kitty theme must set the LightGray background"
+    grep -qxF 'foreground            #e6e8ea' <<<"$theme" || fail "kitty theme must set the LightGray foreground"
+    grep -qF '<family>monospace</family>' <<<"$fonts" || fail "fontconfig must configure monospace"
+    grep -qF '<family>JetBrains Mono</family>' <<<"$fonts" || fail "fontconfig must prefer JetBrains Mono"
+    grep -qxF 'auto_sync = false' <<<"$atuin" || fail "atuin must stay local-only"
+    if grep -q 'starship preset' <<<"$starship"; then
+        fail "Starship config must not depend on runtime starship preset"
+    fi
+}
+
 test_setup_writes_once() {
-    local user group home="$TEST_DIR/home"
+    local user group home="$TEST_DIR/home" starship_mtime
 
     user="$(id -un)"
     group="$(id -gn)"
@@ -82,7 +112,14 @@ test_setup_writes_once() {
 
     common_setup_fish "$user" "$home" vps || fail "the Fish setup must succeed"
     [ "$(cat "$home/.config/fish/config.fish")" = "$(common_render_fish_config vps)" ] || fail "config.fish must hold the vps config"
+    [ "$(cat "$home/.config/starship.toml")" = "$(common_render_starship_config)" ] || fail "starship.toml must hold the Noctalia config"
+    [ "$(cat "$home/.config/kitty/kitty.conf")" = "$(common_render_kitty_config)" ] || fail "kitty.conf must hold the Noctalia config"
+    [ "$(cat "$home/.config/kitty/themes/noctalia.conf")" = "$(common_render_kitty_theme)" ] || fail "kitty theme must hold the Noctalia palette"
+    [ "$(cat "$home/.config/fontconfig/fonts.conf")" = "$(common_render_fontconfig)" ] || fail "fontconfig must configure the Noctalia fonts"
+    [ "$(cat "$home/.config/atuin/config.toml")" = "$(common_render_atuin_config)" ] || fail "atuin config must stay local-only"
     [ "$(cat "$home/.bashrc")" = "# the distribution .bashrc" ] || fail "the Fish setup must not write .bashrc"
+    [ "$(stat -c %a "$home/.config/fish/config.fish")" = 644 ] || fail "config.fish must be mode 644"
+    [ "$(stat -c %U:%G "$home/.config/starship.toml")" = "$user:$group" ] || fail "starship.toml must belong to the user"
 
     # A tight umask shows that the copy keeps the mode of the original rather than getting a new one.
     (umask 077 && common_setup_bashrc "$user" "$home" vps) || fail "the Bash setup must succeed"
@@ -96,6 +133,46 @@ test_setup_writes_once() {
     common_setup_fish "$user" "$home" vps
     common_setup_bashrc "$user" "$home" vps
     [ "$(find "$home" -maxdepth 1 -name '.bashrc.backup.*' | wc -l)" = 1 ] || fail "a repeated run must not copy .bashrc again"
+
+    # Foreign terminal configs are backed up once; our own files are not copied again.
+    printf '# custom starship\n' > "$home/.config/starship.toml"
+    printf '# custom kitty\n' > "$home/.config/kitty/kitty.conf"
+    chmod 600 "$home/.config/starship.toml"
+    common_setup_fish "$user" "$home" vps || fail "foreign terminal configs must be backed up and replaced"
+    [ "$(cat "$home/.config/starship.toml")" = "$(common_render_starship_config)" ] || fail "starship.toml must be restored after backup"
+    [ "$(find "$home/.config" -maxdepth 1 -name 'starship.toml.backup.*' | wc -l)" = 1 ] || fail "foreign starship.toml must be copied once"
+    [ "$(cat "$home"/.config/starship.toml.backup.*)" = "# custom starship" ] || fail "starship backup must hold the original"
+    [ "$(stat -c %a "$home"/.config/starship.toml.backup.*)" = 600 ] || fail "starship backup must keep the original mode"
+    [ "$(find "$home/.config/kitty" -maxdepth 1 -name 'kitty.conf.backup.*' | wc -l)" = 1 ] || fail "foreign kitty.conf must be copied once"
+    starship_mtime="$(stat -c %Y "$home/.config/starship.toml")"
+    common_setup_fish "$user" "$home" vps || fail "repeated setup must succeed"
+    [ "$(stat -c %Y "$home/.config/starship.toml")" = "$starship_mtime" ] || fail "identical terminal config must not be rewritten"
+    [ "$(find "$home/.config" -maxdepth 1 -name 'starship.toml.backup.*' | wc -l)" = 1 ] || fail "repeated setup must not create another backup"
+
+    # A symlink is replaced, not followed: the target outside the home stays intact.
+    printf 'outside-original\n' > "$TEST_DIR/outside-starship"
+    rm -f "$home/.config/starship.toml"
+    ln -s "$TEST_DIR/outside-starship" "$home/.config/starship.toml"
+    common_setup_fish "$user" "$home" vps || fail "symlink replacement must succeed"
+    [ ! -L "$home/.config/starship.toml" ] || fail "starship config must replace a symlink"
+    [ "$(cat "$home/.config/starship.toml")" = "$(common_render_starship_config)" ] || fail "symlink must become our starship config"
+    [ "$(cat "$TEST_DIR/outside-starship")" = "outside-original" ] || fail "symlink target must stay unchanged"
+
+    # A failed backup leaves the foreign file untouched.
+    printf '# custom kitty\n' > "$home/.config/kitty/kitty.conf"
+    if (
+        # shellcheck disable=SC2329 # Invoked by common_write_user_config.
+        mktemp() {
+            case "${1:-}" in
+                *kitty.conf.backup.*) return 1 ;;
+                *) command mktemp "$@" ;;
+            esac
+        }
+        common_setup_fish "$user" "$home" vps
+    ) >/dev/null 2>&1; then
+        fail "a failed backup must fail the terminal setup"
+    fi
+    [ "$(cat "$home/.config/kitty/kitty.conf")" = "# custom kitty" ] || fail "without a backup kitty.conf must stay as it is"
 
     # Another profile's file is ours too: switching profiles needs no copy either.
     common_setup_bashrc "$user" "$home" wsl2
@@ -154,6 +231,7 @@ test_bash_step_follows_fish_step() {
 
 main() {
     test_profiles_render
+    test_terminal_profile_render
     test_setup_writes_once
     test_bash_step_follows_fish_step
     printf 'tests/test_shell_config.sh: OK\n'

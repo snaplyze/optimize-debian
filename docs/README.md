@@ -8,10 +8,10 @@
 
 | Руководство | Для чего | Скрипт | Debian |
 |---|---|---|---|
-| [VPS](README_VPS.md) | VPS на 1–4 ГБ RAM: ядро из Debian Backports на Debian 12, sysctl под VPN-трафик, Fish и Starship, Go, Node.js (fnm), Docker, SSH hardening, Fail2Ban, UFW | `optimize_vps.sh` | 12, 13 |
-| [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) | Чистый хост под любой VPN-сервис: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap и Docker | `optimize_vps_universal.sh` | 12, 13 |
-| [Mini PC](README_MINI_PC.md) | Домашний сервер на Intel N5095: ядро из Backports на Debian 12, QuickSync, Samba, Fish и Starship, Docker | `optimize_mini_pc.sh` | 12, 13 |
-| [WSL2](README_WSL2.md) | Debian в WSL2: systemd, Fish и Starship, NVIDIA/CUDA, настройка под ML, стек разработчика | `optimize_wsl2.sh` | 12, 13 |
+| [VPS](README_VPS.md) | VPS на 1–4 ГБ RAM: ядро из Debian Backports на Debian 12, sysctl под VPN-трафик, терминал Noctalia LightGray (Fish и Starship), Go, Node.js (fnm), Docker, SSH hardening, Fail2Ban, UFW | `optimize_vps.sh` | 12, 13 |
+| [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) | Чистый хост под любой VPN-сервис: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap, Docker и opt-in терминал Noctalia LightGray (`--terminal`) | `optimize_vps_universal.sh` | 12, 13 |
+| [Mini PC](README_MINI_PC.md) | Домашний сервер на Intel N5095: ядро из Backports на Debian 12, QuickSync, Samba, терминал Noctalia LightGray (Fish и Starship), Docker | `optimize_mini_pc.sh` | 12, 13 |
+| [WSL2](README_WSL2.md) | Debian в WSL2: systemd, терминал Noctalia LightGray (Fish и Starship), NVIDIA/CUDA, настройка под ML, стек разработчика | `optimize_wsl2.sh` | 12, 13 |
 | [Обновление до Debian 13](README_UPGRADE.md) | Обновление серверной установки Debian 11 или 12 до 13 с бэкапом и проверками SSH | `upgrade-to-debian13.sh` | 11 или 12 → 13 |
 
 Ключевые разделы каждого руководства:
@@ -29,7 +29,7 @@
 
 ## Для участников
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — устройство репозитория: один файл на скрипт и встроенные копии `lib/`, `optimize_main`, `lib/common.sh` и `lib/tui.sh`, тесты, CI, выпуски.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — устройство репозитория: один файл на скрипт и встроенные копии `lib/`, `optimize_main`, `lib/common.sh` и `lib/tui.sh`, общий терминальный профиль Noctalia LightGray, тесты, CI, выпуски.
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — проверки перед PR, правило копий `lib/`, коммиты и PR, вклад из форков.
 - [SECURITY.md](../SECURITY.md) — поддерживаемые версии и как сообщить об уязвимости.
 - [CHANGELOG.md](../CHANGELOG.md) — история изменений по выпускам.

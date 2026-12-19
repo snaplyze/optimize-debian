@@ -5,7 +5,7 @@ set -Eeuo pipefail
 export LC_ALL=C
 export LANG=C
 
-SCRIPT_VERSION="1.0.0"
+SCRIPT_VERSION="2.0.0"
 LOG_FILE="/var/log/vps_universal_optimization.log"
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 SCRIPT_PATH="$(readlink -f "$SCRIPT_SOURCE" 2>/dev/null || printf '%s' "$SCRIPT_SOURCE")"
@@ -21,7 +21,6 @@ if [ -r "$SCRIPT_DIR/lib/common.sh" ]; then
     # shellcheck source=lib/common.sh
     source "$SCRIPT_DIR/lib/common.sh"
 fi
-
 
 if ! declare -F common_generate_utf8_locales >/dev/null; then
 common_generate_utf8_locales() {
@@ -151,11 +150,21 @@ common_safe_write_sudoers() {
 fi
 
 if ! declare -F common_apt_get >/dev/null; then
+# apt-get without prompts. DPkg::Lock::Timeout makes apt wait for the dpkg lock held by
+# another package manager instead of failing; apt does the waiting itself and covers the dpkg locks
+# only (apt-get update takes the lists lock, see common_apt_update).
 common_apt_get() {
     DEBIAN_FRONTEND=noninteractive apt-get \
         -o "DPkg::Lock::Timeout=${COMMON_APT_LOCK_TIMEOUT:-300}" \
         -o Acquire::Retries=3 -o Dpkg::Use-Pty=0 "$@"
 }
+# Refreshes the APT index once per run: later calls return 0 until common_apt_sources_changed.
+# First waits for the dpkg lock with an install of no packages: apt-get update does not take
+# that lock and would break the download of an installation running in another process.
+# Returns 75 when that lock is still held after COMMON_APT_LOCK_TIMEOUT seconds.
+# Retries while another process holds the lists lock, within COMMON_APT_UPDATE_ATTEMPTS
+# attempts and COMMON_APT_LOCK_TIMEOUT seconds. COMMON_APT_UPDATE_CHECK may name a function
+# that receives the apt output and returns non-zero to reject an update apt itself accepted.
 common_apt_update() {
     local context="${1:-package index refresh}"
     local timeout="${COMMON_APT_LOCK_TIMEOUT:-300}"
@@ -208,9 +217,13 @@ common_apt_update() {
         return "$status"
     done
 }
+# Call after every change to APT sources or keys so the next common_apt_update refreshes the index.
 common_apt_sources_changed() {
     COMMON_APT_INDEX_FRESH=0
 }
+# common_package_available <package> [release]: the package has an install candidate or,
+# when a release is named, a version in that release. `apt-cache -t <release> policy` is not
+# enough: it only raises the release's priority and still shows the default candidate.
 common_package_available() {
     local package="${1:-}"
     local release="${2:-}"
@@ -226,6 +239,8 @@ common_package_available() {
     candidate="$(sed -n '/^[[:space:]]*Candidate:/{s/^[^:]*:[[:space:]]*//;p;q;}' <<<"$policy")"
     [ -n "$candidate" ] && [ "$candidate" != "(none)" ]
 }
+# common_package_installed_from <release> <package>...: every package is installed in a
+# version that the release provides.
 common_package_installed_from() {
     local release="${1:-}"
     local package version
@@ -240,6 +255,10 @@ common_package_installed_from() {
                 'index($3, suite) { gsub(/[[:space:]]/, "", $2); if ($2 == version) found = 1 } END { exit !found }' || return 1
     done
 }
+# common_safe_install [-t release] <package>...: installs the available packages in one
+# apt-get call, retrying one by one when it fails. Unavailable packages only produce a
+# warning; returns 1 when an available package could not be installed. With -t the
+# packages come from that release and an installed package is upgraded to its version.
 common_safe_install() {
     local release=""
     local packages=()
@@ -317,6 +336,8 @@ common_safe_install() {
         log "Packages installed successfully${release:+ from $release}"
     fi
 }
+# common_install_from_release <release> <package>...: installs the packages from the release and
+# succeeds only when every one of them is installed in a version that release provides.
 common_install_from_release() {
     local release="${1:-}"
     shift || true
@@ -327,12 +348,20 @@ common_install_from_release() {
 fi
 
 if ! declare -F common_systemd_running >/dev/null; then
+# systemd runs as the init system (not in WSL without systemd or in most containers).
 common_systemd_running() {
     command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
 }
+# The kernel reports the clock as synchronized. timedatectl names this NTPSynchronized;
+# it has no SystemClockSynchronized property (Debian 12 and 13).
 common_system_clock_synchronized() {
     [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]
 }
+# common_ensure_time_sync_service: keeps the first installed time-sync service of chrony,
+# ntpsec, ntp, openntpd and systemd-timesyncd, starting it when it is inactive, and installs
+# systemd-timesyncd only when none is installed: in Debian these packages conflict, so
+# installing another one would remove the operator's. Sets COMMON_TIME_SYNC_SERVICE to the
+# running service without .service. Returns 1 without systemd or when no service runs.
 common_ensure_time_sync_service() {
     local unit service=""
 
@@ -372,6 +401,8 @@ common_ensure_time_sync_service() {
     fi
     COMMON_TIME_SYNC_SERVICE="${service%.service}"
 }
+# common_enable_time_sync: common_ensure_time_sync_service, then `timedatectl set-ntp true`.
+# Returns 1 without timedatectl or systemd, or when time sync could not be enabled.
 common_enable_time_sync() {
     COMMON_TIME_SYNC_SERVICE=""
     if ! command -v timedatectl >/dev/null 2>&1; then
@@ -405,6 +436,10 @@ common_enable_time_sync() {
 fi
 
 if ! declare -F common_temp_dir >/dev/null; then
+# common_temp_dir <variable> [parent]: a fresh directory from mktemp -d (inside <parent> when
+# given) stored in <variable>. It is removed when the script exits, also on an error or a
+# signal, unless the caller removed it first. The removal is an EXIT trap set here: an EXIT trap
+# the caller set before stays and skips it, so the scripts set none of their own (hygiene test).
 common_temp_dir() {
     local __common_var="${1:-}" __common_parent="${2:-}" __common_dir
 
@@ -419,6 +454,7 @@ common_temp_dir() {
     fi
     printf -v "$__common_var" '%s' "$__common_dir"
 }
+# Removes the directories of common_temp_dir that are still there.
 common_remove_temp_dirs() {
     local dir
 
@@ -427,6 +463,8 @@ common_remove_temp_dirs() {
     done
     COMMON_TEMP_DIRS=()
 }
+# common_keep_temp_dir <dir>: <dir> of common_temp_dir is no longer removed on exit (it holds
+# something the operator has to recover).
 common_keep_temp_dir() {
     local dir kept=()
 
@@ -435,6 +473,9 @@ common_keep_temp_dir() {
     done
     COMMON_TEMP_DIRS=(${kept[@]+"${kept[@]}"})
 }
+# common_download <url> <file>: HTTPS only, redirects included; every attempt is bounded in
+# connection and total time, a few retries on transient errors start only within that total
+# time, so a bad network fails within about twice COMMON_DOWNLOAD_MAX_TIME instead of hanging.
 common_download() {
     curl -fsSL --proto '=https' --proto-redir '=https' \
         --connect-timeout "${COMMON_DOWNLOAD_CONNECT_TIMEOUT:-20}" \
@@ -446,6 +487,8 @@ common_download() {
 fi
 
 if ! declare -F common_apt_key_pin >/dev/null; then
+# Signing keys of third-party APT repositories pinned in the repository: "<url> <fingerprint>"
+# of the primary key, as the vendors publish it. Returns 1 for an unknown name.
 common_apt_key_pin() {
     case "${1:-}" in
         docker) printf '%s %s\n' https://download.docker.com/linux/debian/gpg 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 ;;
@@ -453,6 +496,9 @@ common_apt_key_pin() {
         *) return 1 ;;
     esac
 }
+# common_install_apt_key <name> <keyring>: the signing key <name> of common_apt_key_pin,
+# accepted only when the downloaded file holds exactly that primary key. A keyring ending in
+# .asc keeps the armored key; any other name gets the binary form.
 common_install_apt_key() {
     local key_name="${1:-}" keyring="${2:-}"
     local pin url fingerprint tmp_dir actual status=0
@@ -491,6 +537,11 @@ common_install_apt_key() {
 fi
 
 if ! declare -F common_sshd_effective_mismatches >/dev/null; then
+# common_sshd_effective_mismatches <"keyword value">...: prints "keyword: expected <value>,
+# effective <values>" for each pair that `sshd -T` does not show. Keywords are lower case, as
+# sshd -T prints them; a keyword that takes several values (allowusers, port) matches when one of
+# them is the expected one. Match blocks are not applied. Returns 0 when every pair matches, 1 on
+# a mismatch and 2 when sshd -T fails.
 common_sshd_effective_mismatches() {
     local effective pair keyword actual rc=0
 
@@ -504,6 +555,9 @@ common_sshd_effective_mismatches() {
     done
     return "$rc"
 }
+# common_sshd_legacy_dropin_is_ours <file>: <file> is a hardening drop-in that an earlier version
+# of these scripts wrote under a 99-*.conf name: it starts with the VPS or Amnezia header, or it is
+# exactly the four lines of the mini-PC. An operator's file with the same name is not ours.
 common_sshd_legacy_dropin_is_ours() {
     local file="${1:-}"
     local lines=()
@@ -515,6 +569,1314 @@ common_sshd_legacy_dropin_is_ours() {
     [ "${#lines[@]}" -eq 4 ] && [ "${lines[0]}" = "PermitRootLogin no" ] &&
         [ "${lines[1]}" = "PasswordAuthentication no" ] && [ "${lines[2]}" = "PubkeyAuthentication yes" ] &&
         [[ "${lines[3]}" =~ ^AllowUsers\ [^[:space:]]+$ ]]
+}
+fi
+
+if ! declare -F common_render_fish_config >/dev/null; then
+# common_render_starship_config: Starship prompt of the Noctalia LightGray terminal profile
+# (palette "noctalia", add_newline = false, symbols from the nerd-font-symbols preset).
+common_render_starship_config() {
+    cat <<'STARSHIP_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+"$schema" = 'https://starship.rs/config-schema.json'
+palette = "noctalia"
+add_newline = false
+
+[aws]
+symbol = " "
+
+[azure]
+symbol = " "
+
+[battery]
+full_symbol = "󰁹 "
+charging_symbol = "󰂄 "
+discharging_symbol = "󰂃 "
+unknown_symbol = "󰂑 "
+empty_symbol = "󰂎 "
+
+[buf]
+symbol = " "
+
+[bun]
+symbol = " "
+
+[c]
+symbol = " "
+
+[cpp]
+symbol = " "
+
+[cmake]
+symbol = " "
+
+[cobol]
+symbol = " "
+
+[conda]
+symbol = " "
+
+[container]
+symbol = " "
+
+[crystal]
+symbol = " "
+
+[dart]
+symbol = " "
+
+[deno]
+symbol = " "
+
+[direnv]
+symbol = " "
+
+[directory]
+read_only = " 󰌾"
+
+[docker_context]
+symbol = " "
+
+[dotnet]
+symbol = " "
+
+[elixir]
+symbol = " "
+
+[elm]
+symbol = " "
+
+[erlang]
+symbol = " "
+
+[fennel]
+symbol = " "
+
+[fortran]
+symbol = " "
+
+[fossil_branch]
+symbol = " "
+
+[gcloud]
+symbol = "󱇶 "
+
+[gleam]
+symbol = " "
+
+[git_branch]
+symbol = " "
+
+[git_commit]
+tag_symbol = '  '
+
+[golang]
+symbol = " "
+
+[gradle]
+symbol = " "
+
+[guix_shell]
+symbol = " "
+
+[haskell]
+symbol = " "
+
+[haxe]
+symbol = " "
+
+[helm]
+symbol = " "
+
+[hg_branch]
+symbol = " "
+
+[hostname]
+ssh_symbol = " "
+
+[java]
+symbol = " "
+
+[jj_bookmark]
+symbol = " "
+
+[julia]
+symbol = " "
+
+[kotlin]
+symbol = " "
+
+[kubernetes]
+symbol = "󱃾 "
+
+[lua]
+symbol = " "
+
+[maven]
+symbol = " "
+
+[memory_usage]
+symbol = "󰍛 "
+
+[meson]
+symbol = "󰔷 "
+
+[mojo]
+symbol = "󰈸 "
+
+[nats]
+symbol = " "
+
+[netns]
+symbol = "󰛳 "
+
+[nim]
+symbol = " "
+
+[nix_shell]
+symbol = " "
+
+[nodejs]
+symbol = " "
+
+[ocaml]
+symbol = " "
+
+[odin]
+symbol = "󰟢 "
+
+[opa]
+symbol = " "
+
+[openstack]
+symbol = " "
+
+[os.symbols]
+AIX = " "
+AlmaLinux = " "
+Alpaquita = " "
+Alpine = " "
+ALTLinux = " "
+Amazon = " "
+Android = " "
+AOSC = " "
+Arch = " "
+Artix = " "
+Bazzite = " "
+Bluefin = " "
+CachyOS = " "
+CentOS = " "
+Debian = " "
+DragonFly = " "
+Elementary = " "
+Emscripten = " "
+EndeavourOS = " "
+Fedora = " "
+FreeBSD = " "
+Garuda = " "
+Gentoo = " "
+HardenedBSD = "󰞌 "
+Hurd = " "
+Illumos = " "
+InstantOS = " "
+Ios = "󰀷 "
+Kali = " "
+KDENeon = " "
+Linux = " "
+Mabox = " "
+Macos = " "
+Manjaro = " "
+Mariner = " "
+MidnightBSD = " "
+Mint = " "
+NetBSD = " "
+NixOS = " "
+Nobara = " "
+OpenBSD = " "
+OpenCloudOS = " "
+openEuler = " "
+openSUSE = " "
+OracleLinux = "󰺡 "
+PikaOS = " "
+Pop = " "
+Raspbian = " "
+Redhat = "󱄛 "
+RedHatEnterprise = "󱄛 "
+Redox = "󰀘 "
+RockyLinux = " "
+Solus = " "
+SUSE = " "
+Ubuntu = " "
+Ultramarine = " "
+Unknown = " "
+Uos = " "
+Void = " "
+Windows = "󰍲 "
+Zorin = " "
+
+[package]
+symbol = "󰏗 "
+
+[perl]
+symbol = " "
+
+[php]
+symbol = " "
+
+[pijul_channel]
+symbol = " "
+
+[pixi]
+symbol = "󰏗 "
+
+[pulumi]
+symbol = " "
+
+[purescript]
+symbol = " "
+
+[python]
+symbol = " "
+
+[raku]
+symbol = "󱖊 "
+
+[red]
+symbol = "󱍼 "
+
+[rlang]
+symbol = "󰟔 "
+
+[ruby]
+symbol = " "
+
+[rust]
+symbol = "󱘗 "
+
+[scala]
+symbol = " "
+
+[shlvl]
+symbol = "󰹍 "
+
+[singularity]
+symbol = " "
+
+[solidity]
+symbol = " "
+
+[spack]
+symbol = " "
+
+[status]
+symbol = " "
+
+[sudo]
+symbol = " "
+
+[swift]
+symbol = " "
+
+[terraform]
+symbol = " "
+
+[vlang]
+symbol = " "
+
+[typst]
+symbol = " "
+
+[vagrant]
+symbol = " "
+
+[xmake]
+symbol = " "
+
+[zig]
+symbol = " "
+
+# >>> NOCTALIA STARSHIP PALETTE >>>
+# Noctalia Starship Palette
+# Generated by Noctalia - do not edit manually
+
+[palettes.noctalia]
+# Standard colors
+blue      = "#9ab4de"
+red       = "#e49b93"
+green     = "#aed0a2"
+yellow    = "#d9c39a"
+cyan      = "#a6d7e0"
+magenta   = "#c2aed8"
+white     = "#d8dde1"
+black     = "#202428"
+
+# Extended palette (Catppuccin-compatible names)
+rosewater = "#e6d5b2"
+flamingo  = "#eab5ad"
+pink      = "#d8c7e7"
+mauve     = "#c2aed8"
+maroon    = "#eab5ad"
+peach     = "#e6d5b2"
+teal      = "#a6d7e0"
+sky       = "#bce1e7"
+sapphire  = "#b4c7ea"
+lavender  = "#d8c7e7"
+
+# Text shades
+text      = "#e6e8ea"
+subtext1  = "#d8dde1"
+subtext0  = "#767f87"
+
+# Surface shades
+overlay2  = "#767f87"
+overlay1  = "#767f87"
+overlay0  = "#202428"
+surface2  = "#202428"
+surface1  = "#202428"
+surface0  = "#101214"
+base      = "#101214"
+mantle    = "#101214"
+crust     = "#101214"
+# <<< NOCTALIA STARSHIP PALETTE <<<
+STARSHIP_EOF
+}
+
+# common_render_kitty_config: kitty.conf of the Noctalia LightGray terminal profile.
+common_render_kitty_config() {
+    cat <<'KITTY_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+include themes/noctalia.conf
+
+shell /usr/bin/fish
+
+background_opacity 1.0
+
+font_family JetBrainsMono Nerd Font Mono
+
+# Layout, ergonomics and 144 Hz rendering (LightGray square aesthetic).
+window_padding_width 8
+enable_audio_bell no
+scrollback_lines 20000
+confirm_os_window_close 0
+url_style straight
+cursor_trail 1
+repaint_delay 6
+sync_to_monitor yes
+
+tab_bar_edge bottom
+tab_bar_style separator
+tab_separator " │ "
+KITTY_EOF
+}
+
+# common_render_kitty_theme: Noctalia LightGray kitty color theme.
+common_render_kitty_theme() {
+    cat <<'KITTY_THEME_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+color0 #202428
+color1 #e49b93
+color2 #aed0a2
+color3 #d9c39a
+color4 #9ab4de
+color5 #c2aed8
+color6 #a6d7e0
+color7 #d8dde1
+color8 #767f87
+color9 #eab5ad
+color10 #c4e0ba
+color11 #e6d5b2
+color12 #b4c7ea
+color13 #d8c7e7
+color14 #bce1e7
+color15 #ffffff
+
+cursor                #c9ced3
+cursor_text_color     #121416
+background            #101214
+foreground            #e6e8ea
+selection_foreground  #121416
+selection_background  #c9ced3
+active_border_color   #c9ced3
+inactive_border_color #1a1d20
+url_color             #c9ced3
+
+active_tab_foreground   #121416
+active_tab_background   #c9ced3
+inactive_tab_foreground #aeb4ba
+inactive_tab_background #1a1d20
+cursor_trail_color      #aeb4ba
+KITTY_THEME_EOF
+}
+
+# common_render_fontconfig: fontconfig aliases of the Noctalia LightGray terminal profile.
+common_render_fontconfig() {
+    cat <<'FONTCONFIG_EOF'
+<?xml version="1.0"?>
+<!-- optimize-debian terminal profile (Noctalia LightGray) -->
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <!-- Unified typography: Adwaita Sans for UI, JetBrains Mono for monospace, Noto Color Emoji fallback. -->
+  <alias>
+    <family>sans-serif</family>
+    <prefer>
+      <family>Adwaita Sans</family>
+      <family>Noto Sans</family>
+      <family>Noto Color Emoji</family>
+    </prefer>
+  </alias>
+  <alias>
+    <family>monospace</family>
+    <prefer>
+      <family>JetBrains Mono</family>
+      <family>Noto Sans Mono</family>
+      <family>Noto Color Emoji</family>
+    </prefer>
+  </alias>
+</fontconfig>
+FONTCONFIG_EOF
+}
+
+# common_render_atuin_config: local-only history settings of the Noctalia terminal profile.
+common_render_atuin_config() {
+    cat <<'ATUIN_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+# Local-only SQLite shell history (no cloud sync).
+auto_sync = false
+update_check = false
+style = "compact"
+inline_height = 16
+enter_accept = true
+filter_mode_shell_up_key_binding = "directory"
+ATUIN_EOF
+}
+
+# common_render_fish_config <vps|mini|wsl2>: ~/.config/fish/config.fish of a profile.
+common_render_fish_config() {
+    local profile="${1:-}"
+
+    case "$profile" in
+        vps) printf '%s\n' '# ~/.config/fish/config.fish' ;;
+        mini) printf '%s\n' '# ~/.config/fish/config.fish - Mini PC Media/Home Server' ;;
+        wsl2) printf '%s\n' '# ~/.config/fish/config.fish - WSL2 Optimized Configuration' ;;
+        *) return 1 ;;
+    esac
+    cat <<'FISH_EOF'
+set -g fish_greeting ""
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+
+# WSL2 Environment Variables
+set -gx EDITOR code
+set -gx VISUAL code
+set -gx BROWSER "/mnt/c/Windows/System32/cmd.exe /c start"
+set -gx DISPLAY ":0"
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+
+# Environment & Paths
+if test -d /usr/local/go/bin
+    fish_add_path /usr/local/go/bin
+end
+if test -d $HOME/go/bin
+    fish_add_path $HOME/go/bin
+end
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+if test -d /usr/local/cuda
+    set -gx CUDA_HOME /usr/local/cuda
+    fish_add_path /usr/local/cuda/bin
+    if test -d /usr/local/cuda/lib64
+        set -gx LD_LIBRARY_PATH /usr/local/cuda/lib64 $LD_LIBRARY_PATH
+    end
+end
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+if test -d /usr/sbin
+    fish_add_path /usr/sbin
+end
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+if test -d /mnt/c/Windows/System32
+    fish_add_path /mnt/c/Windows/System32
+end
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+
+# Fast Node Manager (fnm) hook
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+if test -d "$HOME/.local/share/fnm"
+    set -gx FNM_PATH "$HOME/.local/share/fnm"
+    fish_add_path -g "$FNM_PATH"
+end
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+if command -v fnm >/dev/null 2>&1
+    fnm env --use-on-cd --shell fish | source
+end
+
+# System Aliases
+alias ll="ls -alFh"
+alias la="ls -A"
+alias l="ls -CF"
+alias cls="clear"
+alias c="clear"
+alias h="history"
+alias ..="cd .."
+alias ...="cd ../.."
+alias ....="cd ../../.."
+alias .....="cd ../../../.."
+
+# System Monitoring Aliases
+alias meminfo="free -h"
+alias cpuinfo="lscpu"
+alias diskinfo="df -h"
+alias ports="ss -tulpn"
+alias psa="ps aux"
+FISH_EOF
+    if [ "$profile" = mini ]; then
+        cat <<'FISH_EOF'
+
+# Hardware Monitoring (GPU & Sensors)
+alias gpuinfo="vainfo 2>/dev/null || intel_gpu_top"
+alias temp="sensors"
+FISH_EOF
+    fi
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+alias psg="ps aux | grep"
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+
+# Package Management Aliases
+alias update="sudo apt update && sudo apt upgrade -y"
+alias install="sudo apt install"
+alias remove="sudo apt remove"
+alias search="apt search"
+alias autoremove="sudo apt autoremove -y"
+
+# Docker Aliases
+alias d="docker"
+alias dc="docker compose"
+alias dps="docker ps"
+alias dpsa="docker ps -a"
+alias di="docker images"
+alias dcu="docker compose up -d"
+alias dcd="docker compose down"
+alias dcl="docker compose logs -f"
+alias dex="docker exec -it"
+alias drm="docker rm"
+alias drmi="docker rmi"
+alias dprune="docker system prune -af"
+
+# Git Aliases
+alias g="git"
+alias gs="git status"
+alias gst="git status"
+alias ga="git add"
+alias gaa="git add --all"
+alias gc="git commit"
+alias gcm="git commit -m"
+alias gca="git commit -a"
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+alias gcam="git commit -am"
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+alias gp="git pull"
+alias gP="git push"
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+alias gpo="git push origin"
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+alias gl="git log --oneline --graph --decorate"
+alias gd="git diff"
+FISH_EOF
+    if [ "$profile" = wsl2 ]; then
+        cat <<'FISH_EOF'
+alias gb="git branch"
+alias gco="git checkout"
+alias gcb="git checkout -b"
+
+# WSL2 Helper Functions
+function explorer
+    if test (count $argv) -gt 0
+        explorer.exe (wslpath -w "$argv[1]")
+    else
+        explorer.exe (wslpath -w ".")
+    end
+end
+
+function cmd
+    cmd.exe /c "$argv"
+end
+
+function powershell
+    powershell.exe -Command "$argv"
+end
+
+function wslperf
+    echo "=== WSL Performance ==="
+    echo "Memory: "(free -h | grep '^Mem:' | awk '{print $3"/"$2}')
+    echo "CPU: "(top -bn1 | grep 'Cpu(s):' | awk '{print $2}' | cut -d'%' -f1)"%"
+    echo "Disk: "(df -h / | tail -1 | awk '{print $3"/"$2" ("$5")"}')
+end
+
+function mkcd
+    mkdir -p "$argv[1]"; and cd "$argv[1]"
+end
+FISH_EOF
+    fi
+    cat <<'FISH_EOF'
+
+# Interactive visual profile (Noctalia LightGray)
+if status is-interactive
+    if command -v starship >/dev/null 2>&1
+        starship init fish | source
+    end
+    if command -v fzf >/dev/null 2>&1
+        fzf --fish 2>/dev/null | source
+    end
+    if command -v zoxide >/dev/null 2>&1
+        zoxide init fish | source
+    end
+    if command -v atuin >/dev/null 2>&1
+        atuin init fish --disable-up-arrow | source
+    end
+    if command -v direnv >/dev/null 2>&1
+        direnv hook fish | source
+    end
+    if command -v eza >/dev/null 2>&1
+        abbr -a -- ll 'eza -la --icons --git'
+        abbr -a -- lt 'eza --tree --level=2 --icons'
+    end
+    if command -v lazygit >/dev/null 2>&1
+        abbr -a -- lg lazygit
+    end
+end
+FISH_EOF
+}
+
+# common_render_bashrc <vps|mini|wsl2>: ~/.bashrc of a profile. It starts the interactive Fish
+# session, so the Fish step does not write ~/.bashrc itself.
+common_render_bashrc() {
+    local profile="${1:-}"
+
+    case "$profile" in
+        vps) printf '%s\n' '# VPS Optimized Bash Configuration' ;;
+        mini) printf '%s\n' '# Mini PC Optimized Bash Configuration' ;;
+        wsl2) printf '%s\n' '# WSL2 Optimized Bash Configuration' ;;
+        *) return 1 ;;
+    esac
+    cat <<'BASHRC'
+
+# Auto-switch to Fish for interactive sessions only
+# Non-interactive SSH commands, cron, scp/rsync stay in standard Bash
+if [[ $- == *i* ]] && [ -z "${SSH_ORIGINAL_COMMAND:-}" ] && command -v fish >/dev/null 2>&1; then
+    exec fish
+fi
+
+# ============================================
+# Shell Options
+# ============================================
+
+# History configuration
+HISTSIZE=50000
+HISTFILESIZE=100000
+HISTCONTROL=ignoreboth:erasedups
+HISTTIMEFORMAT="%F %T "
+shopt -s histappend
+
+# Navigation and behavior
+shopt -s autocd           # cd to directory just by typing its name
+shopt -s cdspell          # autocorrect typos in path names when using cd
+shopt -s dirspell         # autocorrect typos in directory names during completion
+shopt -s globstar         # ** recursive glob
+shopt -s checkwinsize     # update LINES and COLUMNS after each command
+shopt -s nocaseglob       # case-insensitive globbing
+
+# Completion options
+shopt -s no_empty_cmd_completion
+
+# ============================================
+# Bash Completion
+# ============================================
+
+if [ -f /usr/share/bash-completion/bash_completion ]; then
+    . /usr/share/bash-completion/bash_completion
+elif [ -f /etc/bash_completion ]; then
+    . /etc/bash_completion
+fi
+
+# ============================================
+# Environment Variables
+# ============================================
+
+BASHRC
+    if [ "$profile" = wsl2 ]; then
+        cat <<'BASHRC'
+# WSL2-specific environment variables
+export EDITOR='code'
+export VISUAL='code'
+export BROWSER="/mnt/c/Windows/System32/cmd.exe /c start"
+export DISPLAY=":0"
+BASHRC
+    fi
+    if [ "$profile" = vps ] || [ "$profile" = mini ]; then
+        cat <<'BASHRC'
+export EDITOR='vim'
+export VISUAL='vim'
+export PAGER='less'
+BASHRC
+    fi
+    cat <<'BASHRC'
+
+BASHRC
+    if [ "$profile" = wsl2 ]; then
+        cat <<'BASHRC'
+# Path optimization for WSL
+export PATH="/usr/local/bin:/usr/bin:$PATH"
+BASHRC
+    fi
+    if [ "$profile" = vps ] || [ "$profile" = mini ]; then
+        cat <<'BASHRC'
+# Path optimization
+export PATH="/usr/local/bin:/usr/bin:/usr/sbin:/sbin:$PATH"
+BASHRC
+    fi
+    cat <<'BASHRC'
+
+# ============================================
+# Prompt Configuration
+# ============================================
+
+# Colors for prompt
+if [ -x /usr/bin/tput ] && tput setaf 1 >&/dev/null; then
+    # We have color support
+    PS1='\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '
+else
+    PS1='\u@\h:\w\$ '
+fi
+
+# If Starship is installed, use it
+if command -v starship >/dev/null 2>&1; then
+    eval "$(starship init bash)"
+fi
+
+# ============================================
+# Docker Aliases
+# ============================================
+
+alias d='docker'
+alias dc='docker compose'
+alias dps='docker ps'
+alias dpsa='docker ps -a'
+alias di='docker images'
+alias dcu='docker compose up -d'
+alias dcd='docker compose down'
+alias dcl='docker compose logs -f'
+alias dex='docker exec -it'
+alias drm='docker rm'
+alias drmi='docker rmi'
+alias dprune='docker system prune -af'
+
+# ============================================
+# Git Aliases
+# ============================================
+
+alias g='git'
+alias gs='git status'
+alias gst='git status'
+alias ga='git add'
+alias gaa='git add --all'
+alias gc='git commit'
+alias gcm='git commit -m'
+alias gca='git commit -a'
+alias gcam='git commit -am'
+alias gp='git pull'
+alias gP='git push'
+alias gpo='git push origin'
+alias gl='git log --oneline --graph --decorate'
+alias gd='git diff'
+alias gb='git branch'
+alias gco='git checkout'
+alias gcb='git checkout -b'
+
+# ============================================
+# System Aliases
+# ============================================
+
+alias ll='ls -alFh'
+alias la='ls -A'
+alias l='ls -CF'
+alias cls='clear'
+alias c='clear'
+alias h='history'
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias .....='cd ../../../..'
+
+# System monitoring
+alias meminfo='free -h'
+alias cpuinfo='lscpu'
+alias diskinfo='df -h'
+alias ports='ss -tulpn'
+alias psa='ps aux'
+alias psg='ps aux | grep'
+
+# Package management
+alias update='sudo apt update && sudo apt upgrade -y'
+alias install='sudo apt install'
+alias remove='sudo apt remove'
+alias search='apt search'
+alias autoremove='sudo apt autoremove -y'
+
+# Safety aliases
+alias rm='rm -i'
+alias cp='cp -i'
+alias mv='mv -i'
+alias mkdir='mkdir -pv'
+
+# ============================================
+BASHRC
+    if [ "$profile" = wsl2 ]; then
+        cat <<'BASHRC'
+# WSL2-specific Functions
+# ============================================
+
+explorer() {
+    if [ -z "$1" ]; then
+        explorer.exe .
+    else
+        explorer.exe "$(wslpath -w "$1")"
+    fi
+}
+
+cmd() {
+    cmd.exe /c "$*"
+}
+
+powershell() {
+    powershell.exe -Command "$*"
+}
+
+wslperf() {
+    echo "=== WSL Performance ==="
+    echo "Memory: $(free -h | grep '^Mem:' | awk '{print $3"/"$2}')"
+    echo "CPU: $(top -bn1 | grep 'Cpu(s):' | awk '{print $2}' | cut -d'%' -f1)%"
+    echo "Disk: $(df -h / | tail -1 | awk '{print $3"/"$2" ("$5")"}')"
+}
+
+# ============================================
+BASHRC
+    fi
+    cat <<'BASHRC'
+# Useful Functions
+# ============================================
+
+mkcd() {
+    mkdir -p "$1" && cd "$1"
+}
+
+extract() {
+    if [ -f "$1" ]; then
+        case "$1" in
+            *.tar.bz2)   tar xjf "$1"     ;;
+            *.tar.gz)    tar xzf "$1"     ;;
+            *.bz2)       bunzip2 "$1"     ;;
+            *.rar)       unrar e "$1"     ;;
+            *.gz)        gunzip "$1"      ;;
+            *.tar)       tar xf "$1"      ;;
+            *.tbz2)      tar xjf "$1"     ;;
+            *.tgz)       tar xzf "$1"     ;;
+            *.zip)       unzip "$1"       ;;
+            *.Z)         uncompress "$1"  ;;
+            *.7z)        7z x "$1"        ;;
+            *)           echo "'$1' cannot be extracted via extract()" ;;
+        esac
+    else
+        echo "'$1' is not a valid file"
+    fi
+}
+
+# ============================================
+# fnm (Fast Node Manager)
+# ============================================
+
+export FNM_PATH="$HOME/.local/share/fnm"
+export PATH="$FNM_PATH:$PATH"
+export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
+if command -v fnm >/dev/null 2>&1; then
+    eval "$(fnm env --use-on-cd --shell bash)"
+fi
+
+# ============================================
+BASHRC
+    if [ "$profile" = vps ] || [ "$profile" = mini ]; then
+        cat <<'BASHRC'
+# Go Configuration
+# ============================================
+
+export GOROOT=/usr/local/go
+export GOPATH=$HOME/go
+export PATH=$GOROOT/bin:$GOPATH/bin:$PATH
+
+# ============================================
+BASHRC
+    fi
+    cat <<'BASHRC'
+# Additional Settings
+# ============================================
+
+# Enable color support for ls and grep
+if [ -x /usr/bin/dircolors ]; then
+    test -r ~/.dircolors && eval "$(dircolors -b ~/.dircolors)" || eval "$(dircolors -b)"
+    alias ls='ls --color=auto'
+    alias grep='grep --color=auto'
+    alias fgrep='fgrep --color=auto'
+    alias egrep='egrep --color=auto'
+fi
+
+# Improved less
+export LESS='-R -F -X'
+export LESSOPEN='| /usr/bin/lesspipe %s 2>&-'
+BASHRC
+    if [ "$profile" = wsl2 ]; then
+        cat <<'BASHRC'
+
+# ============================================
+# Welcome Message (optional)
+# ============================================
+
+# Uncomment to show system info on login
+# if [ -t 0 ]; then
+#     echo "Welcome to WSL2 - $(lsb_release -d | cut -f2)"
+#     echo "$(uname -r)"
+# fi
+BASHRC
+    fi
+}
+
+# common_ensure_user_dir <user> <dir>: creates <dir> when missing and gives it to <user>.
+common_ensure_user_dir() {
+    local user="${1:-}" dir="${2:-}"
+
+    [ -n "$user" ] && [ -n "$dir" ] || return 1
+    if [ ! -d "$dir" ]; then
+        install -d -m 0755 "$dir" || return 1
+        if [ "$user" != root ]; then
+            chown "$user:" "$dir" 2>/dev/null || true
+        fi
+    fi
+}
+
+# common_write_user_config <user> <file> <content> <owned-marker>: writes <content> atomically
+# as <user>, skipping an identical file. An existing foreign file is copied first to a new
+# <file>.backup.<time>.<suffix> with the original owner and mode; a symlink is replaced, not followed.
+common_write_user_config() {
+    local user="${1:-}" target="${2:-}" content="${3:-}" marker="${4:-}"
+    local dir base tmp head_lines="" backup_tmp=""
+
+    [ -n "$user" ] && [ -n "$target" ] || return 1
+    dir="$(dirname "$target")"
+    base="$(basename "$target")"
+    common_ensure_user_dir "$user" "$dir" || return 1
+    tmp="$(mktemp "$dir/.$base.XXXXXX")" || return 1
+    if ! printf '%s\n' "$content" >"$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    chmod 0644 "$tmp" 2>/dev/null || true
+    if [ "$user" != root ]; then
+        chown "$user:" "$tmp" 2>/dev/null || true
+    fi
+    if [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$tmp" "$target"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ -f "$target" ] && [ ! -L "$target" ]; then
+        head_lines="$(head -n 3 "$target" 2>/dev/null || true)"
+        if [ -z "$marker" ] || ! grep -Eq -- "$marker" <<<"$head_lines"; then
+            if ! backup_tmp="$(mktemp "$target.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")"; then
+                rm -f "$tmp"
+                warn "Could not back up the existing $base of $user; it is left as it is"
+                return 1
+            fi
+            if ! cat "$target" >"$backup_tmp"; then
+                rm -f "$backup_tmp" "$tmp"
+                warn "Could not back up the existing $base of $user; it is left as it is"
+                return 1
+            fi
+            chown --reference="$target" "$backup_tmp" 2>/dev/null || true
+            chmod --reference="$target" "$backup_tmp" 2>/dev/null || true
+            log "Backed up existing $base for $user to $backup_tmp"
+        fi
+    fi
+    if ! mv -fT "$tmp" "$target"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+# common_setup_terminal_profile <user> <home>: writes the Noctalia LightGray terminal profile
+# files (Starship, kitty config and theme, fontconfig, atuin) into <home>/.config.
+common_setup_terminal_profile() {
+    local user="${1:-}" home="${2:-}"
+    local starship kitty theme fonts atuin
+
+    if [ -z "$home" ] || [ ! -d "$home" ]; then
+        warn "Home directory ${home:-(none)} of $user is missing; its terminal profile is skipped"
+        return 1
+    fi
+    starship="$(common_render_starship_config)" || return 1
+    kitty="$(common_render_kitty_config)" || return 1
+    theme="$(common_render_kitty_theme)" || return 1
+    fonts="$(common_render_fontconfig)" || return 1
+    atuin="$(common_render_atuin_config)" || return 1
+
+    common_ensure_user_dir "$user" "$home/.config" || return 1
+    common_write_user_config "$user" "$home/.config/starship.toml" "$starship" '^# optimize-debian terminal profile' || return 1
+    common_ensure_user_dir "$user" "$home/.config/kitty" || return 1
+    common_ensure_user_dir "$user" "$home/.config/kitty/themes" || return 1
+    common_write_user_config "$user" "$home/.config/kitty/kitty.conf" "$kitty" '^# optimize-debian terminal profile' || return 1
+    common_write_user_config "$user" "$home/.config/kitty/themes/noctalia.conf" "$theme" '^# optimize-debian terminal profile' || return 1
+    common_ensure_user_dir "$user" "$home/.config/fontconfig" || return 1
+    common_write_user_config "$user" "$home/.config/fontconfig/fonts.conf" "$fonts" 'optimize-debian terminal profile' || return 1
+    common_ensure_user_dir "$user" "$home/.config/atuin" || return 1
+    common_write_user_config "$user" "$home/.config/atuin/config.toml" "$atuin" '^# optimize-debian terminal profile' || return 1
+}
+
+# common_setup_fish <user> <home> <profile>: Fish config of the Noctalia LightGray terminal
+# profile in <home>/.config, owned by <user>, plus the shared terminal profile files. ~/.bashrc,
+# which starts Fish for interactive sessions, is written by common_setup_bashrc. Returns 1
+# without touching anything when <home> is missing: root does not create a user's home here.
+common_setup_fish() {
+    local user="${1:-}" home="${2:-}" profile="${3:-}"
+    local config
+
+    if [ -z "$home" ] || [ ! -d "$home" ]; then
+        warn "Home directory ${home:-(none)} of $user is missing; its Fish configuration is skipped"
+        return 1
+    fi
+    config="$(common_render_fish_config "$profile")" || return 1
+
+    common_ensure_user_dir "$user" "$home/.config" || return 1
+    common_ensure_user_dir "$user" "$home/.config/fish" || return 1
+    common_write_user_config "$user" "$home/.config/fish/config.fish" "$config" '^# ~/.config/fish/config\.fish' || return 1
+    common_setup_terminal_profile "$user" "$home" || return 1
+}
+
+# common_setup_bashrc <user> <home> <profile>: the profile's ~/.bashrc, owned by <user>. A .bashrc
+# that none of the profiles wrote is copied first, with its owner and mode, to a new file
+# .bashrc.backup.<time>.<suffix> (mktemp: a name prepared in the user's home is not followed), so
+# a repeated run makes no new copy. Returns 1 without touching anything when <home> is missing.
+common_setup_bashrc() {
+    local user="${1:-}" home="${2:-}" profile="${3:-}"
+    local bashrc="${2:-}/.bashrc"
+    local config backup
+
+    if [ -z "$home" ] || [ ! -d "$home" ]; then
+        warn "Home directory ${home:-(none)} of $user is missing; its Bash configuration is skipped"
+        return 1
+    fi
+    config="$(common_render_bashrc "$profile")" || return 1
+    if [ -f "$bashrc" ] && ! head -n 1 "$bashrc" | grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$'; then
+        # Without a copy the user's own .bashrc is not replaced.
+        if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || ! cat "$bashrc" > "$backup"; then
+            warn "Could not back up the existing .bashrc of $user; it is left as it is"
+            return 1
+        fi
+        chown --reference="$bashrc" "$backup" 2>/dev/null || true
+        chmod --reference="$bashrc" "$backup" 2>/dev/null || true
+        log "Backed up existing .bashrc for $user to $backup"
+    fi
+    printf '%s\n' "$config" > "$bashrc" || return 1
+    if [ "$user" != root ]; then
+        chown "$user:" "$bashrc" 2>/dev/null || true
+    fi
+}
+
+# Third-party downloads pinned in the repository: "<url> <sha256>" of <tool> for a Debian
+# architecture (dpkg --print-architecture). The sums come from the projects' published
+# checksums (fnm publishes none: computed from the release asset); a new version needs new
+# sums. Returns 1 when <tool> has no pin for the architecture.
+common_pinned_download() {
+    case "${1:-}:${2:-}" in
+        starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136 ;;
+        starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;;
+        fnm:amd64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip 7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;;
+        fnm:arm64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip 4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;;
+        go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+        go:arm64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-arm64.tar.gz 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+        nerd-font-jetbrains-mono:amd64|nerd-font-jetbrains-mono:arm64) printf '%s %s\n' https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz 04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf ;;
+        cuda-keyring-debian12:amd64) printf '%s %s\n' https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/cuda-keyring_1.1-1_all.deb e7f219eab6fe4819cdb5c15b98233dc3420302d9c00883219cd3d896857cf48d ;;
+        cuda-keyring-debian13:amd64) printf '%s %s\n' https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb d0d4ef986a44400f9db33c600ef33a985175e7cc63d805a10e1839c7a1e78f5f ;;
+        *) return 1 ;;
+    esac
+}
+
+# common_fetch_verified <url> <sha256> <file>: downloads <url> into a fresh directory next to
+# <file> and moves it there only when its SHA-256 is <sha256>: a partial or substituted download
+# never reaches <file>, and a large download does not fill a RAM-backed /tmp.
+common_fetch_verified() {
+    local url="${1:-}" expected="${2:-}" dest="${3:-}"
+    local tmp_dir actual
+
+    if [ -z "$url" ] || [ -z "$dest" ] || ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        error "A download needs a URL, a SHA-256 and a target file"
+        return 1
+    fi
+    common_temp_dir tmp_dir "$(dirname "$dest")" || return 1
+    if ! common_download "$url" "$tmp_dir/download"; then
+        rm -rf "$tmp_dir"
+        warn "Download failed: $url"
+        return 1
+    fi
+    actual="$(sha256sum "$tmp_dir/download" | awk '{print $1}')"
+    if [ "$actual" != "$expected" ]; then
+        rm -rf "$tmp_dir"
+        error "Checksum mismatch for $url: expected $expected, got ${actual:-nothing}"
+        return 1
+    fi
+    if ! mv -f "$tmp_dir/download" "$dest"; then
+        rm -rf "$tmp_dir"
+        error "Could not move the download of $url to $dest"
+        return 1
+    fi
+    rm -rf "$tmp_dir"
+}
+
+# common_fetch_pinned <tool> <file>: common_fetch_verified with the pin of <tool> for this
+# machine's architecture.
+common_fetch_pinned() {
+    local tool="${1:-}" dest="${2:-}"
+    local arch pin url sum
+
+    arch="$(dpkg --print-architecture 2>/dev/null)" || arch=""
+    if ! pin="$(common_pinned_download "$tool" "$arch")"; then
+        warn "No pinned $tool release for architecture ${arch:-unknown}"
+        return 1
+    fi
+    read -r url sum <<<"$pin"
+    common_fetch_verified "$url" "$sum" "$dest"
+}
+
+# common_fetch_pinned_binary <tool> <dir>: the <tool> binary from its pinned release archive
+# (.tar.gz or .zip), checked and extracted to <dir>/<tool> with mode 755.
+common_fetch_pinned_binary() {
+    local tool="${1:-}" dir="${2:-}"
+    local archive="$2/$1.download"
+    local status=0
+
+    common_fetch_pinned "$tool" "$archive" || return 1
+    case "$(common_pinned_download "$tool" "$(dpkg --print-architecture 2>/dev/null)")" in
+        *.zip\ *) unzip -q -o "$archive" "$tool" -d "$dir" || status=1 ;;
+        *.tar.gz\ *) tar -xzf "$archive" -C "$dir" "$tool" || status=1 ;;
+        *) status=1 ;;
+    esac
+    rm -f "$archive"
+    if [ "$status" -ne 0 ] || ! chmod 755 "$dir/$tool"; then
+        error "Could not extract $tool from its release archive"
+        return 1
+    fi
+}
+
+# common_install_starship: the Debian package when the release has one (Debian 13), otherwise
+# the pinned release binary in /usr/local/bin. Returns 1 when starship could not be installed.
+common_install_starship() {
+    local tmp_dir status=0
+
+    command -v starship >/dev/null 2>&1 && return 0
+    if common_package_available starship && common_safe_install starship && command -v starship >/dev/null 2>&1; then
+        return 0
+    fi
+
+    common_temp_dir tmp_dir || return 1
+    if ! common_fetch_pinned_binary starship "$tmp_dir" ||
+        ! install -m 755 "$tmp_dir/starship" "${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"; then
+        status=1
+    fi
+    rm -rf "$tmp_dir"
+    return "$status"
+}
+
+# common_install_nerd_font [dir]: installs the pinned JetBrainsMono Nerd Font v3.5.1
+# (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
+common_install_nerd_font() {
+    local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
+    local tmp_dir font font_list status=0
+
+    if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ]; then
+        return 0
+    fi
+    font_list="$(fc-list 2>/dev/null || true)"
+    if command -v fc-list >/dev/null 2>&1 && grep -Fq 'JetBrainsMono Nerd Font Mono' <<<"$font_list"; then
+        return 0
+    fi
+    common_temp_dir tmp_dir || return 1
+    if ! common_fetch_pinned nerd-font-jetbrains-mono "$tmp_dir/JetBrainsMono.tar.xz" ||
+        ! mkdir -p "$tmp_dir/fonts" ||
+        ! tar -xJf "$tmp_dir/JetBrainsMono.tar.xz" -C "$tmp_dir/fonts"; then
+        rm -rf "$tmp_dir"
+        error "Could not download and unpack the pinned JetBrainsMono Nerd Font"
+        return 1
+    fi
+    font="$(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print -quit)"
+    if [ -z "$font" ]; then
+        rm -rf "$tmp_dir"
+        error "The JetBrainsMono Nerd Font archive contains no TTF files"
+        return 1
+    fi
+    if ! install -d -m 0755 "$dest"; then
+        rm -rf "$tmp_dir"
+        error "Could not create the font directory $dest"
+        return 1
+    fi
+    while IFS= read -r -d '' font; do
+        if ! install -m 0644 "$font" "$dest/$(basename "$font")"; then
+            status=1
+            break
+        fi
+    done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
+    rm -rf "$tmp_dir"
+    if [ "$status" -ne 0 ]; then
+        error "Could not install the JetBrainsMono Nerd Font into $dest"
+        return 1
+    fi
+    if command -v fc-cache >/dev/null 2>&1; then
+        fc-cache -f >/dev/null 2>&1 || warn "fc-cache failed; reopen terminals after login"
+    fi
+}
+
+# common_install_terminal_tools: optional CLI tools of the Noctalia terminal profile that are
+# available in this Debian release (zoxide/direnv on both, eza/delta/lazygit/atuin on 13).
+common_install_terminal_tools() {
+    local tool tools=()
+
+    for tool in zoxide direnv eza git-delta lazygit atuin duf; do
+        if common_package_available "$tool"; then
+            tools+=("$tool")
+        fi
+    done
+    if [ ${#tools[@]} -gt 0 ]; then
+        common_safe_install "${tools[@]}" || warn "Some optional terminal tools were not installed"
+    fi
 }
 fi
 
@@ -548,6 +1910,7 @@ SWAP_SIZE_SET=false
 INSTALL_DOCKER=false
 INSTALL_KERNEL_BACKPORTS=false
 INSTALL_JOURNALD_LIMIT=false
+INSTALL_TERMINAL=false
 ENABLE_TPROXY=false
 FORWARD=false
 FORWARD_IPV6=false
@@ -661,8 +2024,9 @@ Version: ${SCRIPT_VERSION}
 
 Universal clean Debian 12/13 VPN host baseline: operator, SSH hardening, unattended-upgrades,
 Fail2Ban, adaptive sysctl (BBR + qdisc), nftables firewall, optional swap and Docker CE.
-It does not install or configure VPN protocols (WireGuard, AmneziaWG, Xray, OpenVPN, IPsec)
-or a development stack, shell prompt customization, or maintenance helper scripts.
+By default it does not install or configure VPN protocols (WireGuard, Xray, OpenVPN, IPsec),
+a development stack, shell prompt customization, or maintenance helper scripts; pass
+--terminal to enable the Noctalia LightGray terminal profile (Fish, Starship, fonts, configs).
 
 Options:
   --user <name>                 Existing or new sudo operator (default: SUDO_USER; required as root)
@@ -674,7 +2038,6 @@ Options:
   --allow udp:<port>            Allow an additional UDP port in nftables (repeatable)
   --profile <name>              Ports/forwarding preset; repeatable:
                                   wireguard (udp/51820 + forward/NAT)
-                                  amnezia  (tcp/443, udp/8443 + forward/NAT)
                                   xray     (tcp/443)
                                   openvpn  (udp/1194 + forward/NAT)
                                   ipsec    (udp/500, udp/4500, ESP)
@@ -688,6 +2051,7 @@ Options:
   --skip-swap                   Do not create swap (compatibility flag)
   --docker                      Install vanilla Docker CE and add the operator to docker group
   --journald-limit              Limit the systemd journal to 500M
+  --terminal                    Install Fish + Starship and the Noctalia LightGray terminal profile
   --yes                         Run without confirmation
   --version                     Print the script version and exit
   --help, -h                    Show this help and exit
@@ -739,7 +2103,7 @@ validate_qdisc() {
 
 validate_profile() {
     case "${1:-}" in
-    wireguard | amnezia | xray | openvpn | ipsec | docker) return 0 ;;
+    wireguard | xray | openvpn | ipsec | docker) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -801,11 +2165,6 @@ add_profile() {
     case "$profile" in
     wireguard)
         add_allow_port udp 51820
-        FORWARD=true
-        ;;
-    amnezia)
-        add_allow_port tcp 443
-        add_allow_port udp 8443
         FORWARD=true
         ;;
     xray)
@@ -879,7 +2238,7 @@ parse_args() {
                 exit 1
             }
             if ! validate_profile "$2"; then
-                error "Unsupported profile: $2. Use wireguard, amnezia, xray, openvpn, ipsec or docker."
+                error "Unsupported profile: $2. Use wireguard, xray, openvpn, ipsec or docker."
                 exit 1
             fi
             add_profile "$2"
@@ -929,6 +2288,10 @@ parse_args() {
             ;;
         --journald-limit)
             INSTALL_JOURNALD_LIMIT=true
+            shift
+            ;;
+        --terminal)
+            INSTALL_TERMINAL=true
             shift
             ;;
         --yes)
@@ -1016,6 +2379,7 @@ confirm_execution() {
     printf 'Install Docker CE: %s\n' "$INSTALL_DOCKER"
     printf 'Install Backports kernel: %s\n' "$INSTALL_KERNEL_BACKPORTS"
     printf 'Journald limit: %s\n' "$INSTALL_JOURNALD_LIMIT"
+    printf 'Install terminal profile: %s\n' "$INSTALL_TERMINAL"
     printf 'Load nft_tproxy: %s\n' "$ENABLE_TPROXY"
     printf 'SSH port: %s/tcp\n' "$SSH_PORT"
     printf 'Proceed? [y/N]: '
@@ -1823,7 +3187,7 @@ NFT_FORWARD
 }
 
 configure_firewall() {
-    local conf_dir tmp_conf backup="" output nft_tmp="" status=0
+    local conf_dir tmp_conf backup="" output status=0
 
     section "Firewall (nftables)"
 
@@ -1894,7 +3258,7 @@ configure_firewall() {
                 error "Could not restore ${NFTABLES_CONF}; its previous content is in ${backup}"
             fi
         else
-            rm -f "$NFTABLES_CONF" "$nft_tmp"
+            rm -f "$NFTABLES_CONF"
             warn "Removed the failed ${NFTABLES_CONF}; no previous nftables configuration existed"
         fi
         exit "$status"
@@ -1962,6 +3326,7 @@ print_summary() {
     log "Docker CE: ${INSTALL_DOCKER}"
     log "Backports kernel: ${INSTALL_KERNEL_BACKPORTS}"
     log "Journald limit: ${INSTALL_JOURNALD_LIMIT}"
+    log "Terminal profile: ${INSTALL_TERMINAL}"
     log "nft_tproxy module: ${ENABLE_TPROXY}"
     log "Firewall: nftables table inet vps_universal, input drop, SSH ${SSH_PORT}/tcp"
 
@@ -1974,6 +3339,55 @@ print_summary() {
     fi
     if $ENABLE_TPROXY; then
         info "nft_tproxy is loaded; TPROXY routing rules are configured by the proxy software"
+    fi
+}
+
+# configure_terminal: opt-in Noctalia LightGray terminal profile (Fish, Starship, kitty/
+# fontconfig/atuin configs, JetBrainsMono Nerd Font and optional CLI helpers) for root and
+# the target operator. Kept opt-in so the clean VPN host baseline stays minimal by default.
+configure_terminal() {
+    local user user_home status=0
+
+    if ! $INSTALL_TERMINAL; then
+        info "Skipping terminal profile; pass --terminal to install Fish, Starship and Noctalia LightGray configs"
+        return 0
+    fi
+    section "Noctalia LightGray terminal profile"
+
+    common_safe_install fish git curl fontconfig fonts-jetbrains-mono xz-utils || {
+        warn "Terminal shell prerequisites were not fully installed"
+        status=1
+    }
+    common_install_starship || {
+        warn "Starship could not be installed"
+        status=1
+    }
+    common_install_nerd_font || {
+        warn "JetBrainsMono Nerd Font could not be installed"
+        status=1
+    }
+    common_install_terminal_tools
+
+    for user in root "$TARGET_USER"; do
+        user_home="$(common_user_home "$user" 2>/dev/null || true)"
+        if [ -z "$user_home" ] || [ ! -d "$user_home" ]; then
+            warn "Home directory of ${user} is missing; terminal profile skipped for ${user}"
+            status=1
+            continue
+        fi
+        common_setup_fish "$user" "$user_home" vps || {
+            warn "Fish configuration failed for ${user}"
+            status=1
+        }
+        common_setup_bashrc "$user" "$user_home" vps || {
+            warn "Bash configuration failed for ${user}"
+            status=1
+        }
+    done
+    if [ "$status" -eq 0 ]; then
+        log "Noctalia LightGray terminal profile configured for root and ${TARGET_USER}"
+    else
+        warn "Terminal profile completed with warnings; review the messages above"
     fi
 }
 
@@ -1999,6 +3413,7 @@ optimize_run_steps() {
     create_target_user_if_needed
     ensure_target_user_privileges
     configure_time_sync
+    configure_terminal
     configure_unattended_upgrades
     configure_swap
     if $INSTALL_DOCKER; then

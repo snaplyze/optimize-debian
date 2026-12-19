@@ -12,7 +12,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/Debian-12%20%7C%2013-A81D33" alt="Debian 12 | 13"></a>
 </p>
 
-Bash-скрипты, которые настраивают чистую Debian 12/13 под VPS, универсальный VPN-хост, мини-ПК Intel N5095 и WSL2 и обновляют Debian 11/12 до 13. Каждый скрипт — один файл: его запускают от root на целевой машине одной командой, а что именно он меняет, описано в руководстве.
+Bash-скрипты, которые настраивают чистую Debian 12/13 под VPS, универсальный VPN-хост, мини-ПК Intel N5095 и WSL2 и обновляют Debian 11/12 до 13. Каждый скрипт — один файл: его запускают от root на целевой машине одной командой, а что именно он меняет, описано в руководстве. Все `optimize_*.sh` дополнительно настраивают терминал в стиле Noctalia LightGray: Fish + Starship с палитрой `noctalia`, JetBrainsMono Nerd Font, конфиги kitty, fontconfig и atuin; в универсальном хосте это включается флагом `--terminal`.
 
 [Какой скрипт выбрать](#какой-скрипт-выбрать) · [Быстрый старт](#быстрый-старт) · [Как работает скрипт](#как-работает-скрипт) · [Возможности](#возможности) · [Безопасность](#безопасность) · [Версии и выпуски](#версии-и-выпуски) · [Документация](#документация) · [Решение частых проблем](#решение-частых-проблем) · [Участие в разработке](#участие-в-разработке) · [Лицензия](#лицензия)
 
@@ -20,22 +20,22 @@ Bash-скрипты, которые настраивают чистую Debian 1
 
 | Скрипт | Для чего | Debian | Версия скрипта | Руководство |
 |---|---|---|---|---|
-| `optimize_vps.sh` | VPN-сервер на VPS с 1–4 GB RAM: ядро Debian Backports, sysctl под 10 Гбит/с, Fish + Starship, Go, Node.js/fnm, Docker, закалка SSH, Fail2Ban, UFW | 12, 13 | 3.0.0 | [руководство](docs/README_VPS.md) |
-| `optimize_vps_universal.sh` | Универсальный VPN-хост: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap и Docker | 12, 13 | 1.0.0 | [руководство](docs/README_VPS_UNIVERSAL.md) |
-| `optimize_mini_pc.sh` | Домашний и медиасервер на Intel N5095: ядро Debian Backports, Intel QuickSync, Samba, Docker, Fish + Starship | 12, 13 | 2.0.0 | [руководство](docs/README_MINI_PC.md) |
-| `optimize_wsl2.sh` | WSL2 для разработки и ML: systemd в `wsl.conf`, Fish + Starship, Go, Node.js/fnm, Docker, NVIDIA Container Toolkit и CUDA | 12, 13 | 4.1.0 | [руководство](docs/README_WSL2.md) |
+| `optimize_vps.sh` | VPN-сервер на VPS с 1–4 GB RAM: ядро Debian Backports, sysctl под 10 Гбит/с, терминал Noctalia LightGray (Fish + Starship), Go, Node.js/fnm, Docker, закалка SSH, Fail2Ban, UFW | 12, 13 | 3.1.0 | [руководство](docs/README_VPS.md) |
+| `optimize_vps_universal.sh` | Универсальный VPN-хост: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap, Docker и терминал Noctalia LightGray (`--terminal`) | 12, 13 | 2.0.0 | [руководство](docs/README_VPS_UNIVERSAL.md) |
+| `optimize_mini_pc.sh` | Домашний и медиасервер на Intel N5095: ядро Debian Backports, Intel QuickSync, Samba, Docker, терминал Noctalia LightGray (Fish + Starship) | 12, 13 | 2.1.0 | [руководство](docs/README_MINI_PC.md) |
+| `optimize_wsl2.sh` | WSL2 для разработки и ML: systemd в `wsl.conf`, терминал Noctalia LightGray (Fish + Starship), Go, Node.js/fnm, Docker, NVIDIA Container Toolkit и CUDA | 12, 13 | 4.2.0 | [руководство](docs/README_WSL2.md) |
 | `upgrade-to-debian13.sh` | Обновление серверной Debian до 13 с бэкапом и проверкой SSH после каждого шага; не для WSL2 | 11, 12 | 2.0.3 | [руководство](docs/README_UPGRADE.md) |
 
 Версия скрипта — значение `SCRIPT_VERSION` в его коде; `bash <скрипт> --help` печатает ее без root. Четыре `optimize_*.sh` при запуске проверяют версию Debian и на любой другой завершаются сразу.
 
-Все `optimize_*.sh` при настройке локалей генерируют `en_US.UTF-8` и `ru_RU.UTF-8`, чтобы SSH-сессии с английским или русским окружением работали без предупреждений `setlocale`. Универсальный профиль делает это автоматически, сохраняя системный язык; в Mini PC и WSL2 шаг можно отключить. Выбор языка в VPS, Mini PC и WSL2 задает значение по умолчанию через `update-locale`, без постоянного `LC_ALL`. Для уже настроенного сервера см. [исправление ошибки локали](docs/README_VPS_UNIVERSAL.md#ошибка-setlocale-при-входе-по-ssh).
+Все `optimize_*.sh` при настройке локалей генерируют `en_US.UTF-8` и `ru_RU.UTF-8`, чтобы SSH-сессии с английским или русским окружением работали без предупреждений `setlocale`. `optimize_vps_universal.sh` делает это автоматически, сохраняя системный язык; в Mini PC и WSL2 шаг можно отключить. Выбор языка в VPS, Mini PC и WSL2 задает значение по умолчанию через `update-locale`, без постоянного `LC_ALL`. Для уже настроенного сервера см. [исправление ошибки локали](docs/README_VPS_UNIVERSAL.md#ошибка-setlocale-при-входе-по-ssh).
 
 ## Быстрый старт
 
 > [!WARNING]
 > Скрипты меняют ядро, пользователей, sudoers, SSH, firewall и sysctl. Запускайте их только на целевой машине от root; на рабочей станции не запускайте ни от root, ни через `sudo`. Перед запуском сделайте снимок VM или бэкап. `bash <скрипт> --help` печатает справку без root и ничего не меняет.
 
-Команды ниже запускают текущую версию из `main`. `curl -fsSL` останавливается на ошибке HTTP, а шаги `optimize_vps.sh`, `optimize_mini_pc.sh` и `optimize_wsl2.sh` начинаются только после того, как скрипт загружен целиком: оборванная загрузка ничего не меняет.
+Команды ниже запускают текущую версию из `main`. `curl -fsSL` останавливается на ошибке HTTP, а шаги всех четырех `optimize_*.sh` начинаются только после того, как скрипт загружен целиком: оборванная загрузка ничего не меняет.
 
 > [!TIP]
 > Чтобы запустить закрепленный выпуск, замените в адресе `main` на его тег (см. [Версии и выпуски](#версии-и-выпуски)).
@@ -79,8 +79,11 @@ sudo ./optimize_vps_universal.sh --user "$OPERATOR" --create-user \
 sudo ./optimize_vps_universal.sh --docker --yes
 sudo ./optimize_vps_universal.sh --swap-size-gb 2 --yes
 
-# Другие профили и порты: amnezia, xray, openvpn, ipsec, docker, --allow tcp:PORT/udp:PORT
+# Другие профили и порты: xray, openvpn, ipsec, docker, --allow tcp:PORT/udp:PORT
 sudo ./optimize_vps_universal.sh --profile xray --tproxy --yes
+
+# Терминальный профиль Noctalia LightGray в универсальном хосте
+sudo ./optimize_vps_universal.sh --terminal --yes
 ```
 
 ### Mini PC
@@ -154,7 +157,7 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 | Возможность | VPS | Универсальный | Mini PC | WSL2 |
 |---|:---:|:---:|:---:|:---:|
 | Ядро Debian Backports на Debian 12 | ✅ | ✅ `--kernel-backports` | ✅ | — |
-| Fish + Starship (`nerd-font-symbols`), `/bin/bash` остается login shell | ✅ | — | ✅ | ✅ |
+| Терминал Noctalia LightGray: Fish + Starship (символы Nerd Font, палитра `noctalia`, статический конфиг), JetBrainsMono Nerd Font, конфиги kitty/fontconfig/atuin; `/bin/bash` остается login shell | ✅ | ✅ `--terminal` | ✅ | ✅ |
 | sysctl: BBR + `fq`/`fq_codel`, Loose `rp_filter = 2` | ✅ | ✅ адаптивно по RAM | ✅ | ✅ |
 | Буферы `rmem_max`/`wmem_max` | до 64 MB | 16–32 MB | 32 MB | 64 MB |
 | Docker CE + Compose plugin | ✅ | ✅ только `--docker` | ✅ | ✅ |
@@ -162,6 +165,7 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 | Fail2Ban (`backend = systemd`, `python3-systemd`) | ✅ | ✅ | ✅ | — |
 | Firewall | UFW | nftables, input drop | UFW | — |
 | Профили портов и forward/NAT | — | ✅ | — | — |
+| Модуль `nft_tproxy` по флагу | — | ✅ `--tproxy` | — | — |
 | Swap-файл | по RAM | только `--swap-size-gb` | 4 GB при 12 GB+ RAM | — |
 | Синхронизация времени (существующий NTP или `systemd-timesyncd`) | ✅ | ✅ | ✅ | — |
 | Локали `en_US.UTF-8` + `ru_RU.UTF-8` | ✅ | ✅ | ✅ | ✅ |
@@ -175,6 +179,8 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 | Samba (`server min protocol = SMB2`) | — | — | ✅ по выбору | — |
 | Служебные скрипты (monitor, cleanup; info — VPS и Mini PC, backup — WSL2) | ✅ | — | ✅ | ✅ |
 
+Терминальный профиль общий для всех скриптов: Starship рендерится статически из конфигурации Noctalia LightGray (без `starship preset` во время запуска), Fish получает интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv` и сокращения Noctalia, а в `~/.config` пишутся `starship.toml`, `fish/config.fish`, `kitty/kitty.conf`, `kitty/themes/noctalia.conf`, `fontconfig/fonts.conf` и `atuin/config.toml` для root и целевого пользователя (или нового пользователя). Чужие файлы перед заменой копируются в `<файл>.backup.<время>.<суффикс>`, одинаковые не переписываются. Шрифт JetBrainsMono Nerd Font 3.5.1 ставится из закрепленного архива с проверкой SHA-256 в `/usr/local/share/fonts/JetBrainsMonoNerd`; пакет `fonts-jetbrains-mono` и доступные в выпуске Debian утилиты (`zoxide`, `direnv`, `duf`; на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`) ставятся через APT. Конфиги kitty создаются всегда, даже если сам эмулятор терминала не установлен: `apt-get install kitty` подключит их без дополнительной настройки.
+
 Что ставит и настраивает каждый шаг, какие файлы пишет и как это откатить — в руководствах из раздела [Документация](#документация).
 
 ## Безопасность
@@ -182,7 +188,8 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 - Закалка SSH пишется в drop-in `/etc/ssh/sshd_config.d/00-*.conf`: sshd берет первое прочитанное значение, поэтому `50-cloud-init.conf` с `PasswordAuthentication yes` ее не отменяет. После `sshd -t` действующие значения сверяются через `sshd -T`; при расхождении drop-in снимается и sshd не перезапускается.
 - `optimize_vps_universal.sh` пишет firewall только в nftables: проверяет правила `nft -c -f` до записи `/etc/nftables.conf`, заменяет только таблицу `inet vps_universal` и восстанавливает прежний файл, если `nft -f` не применился. UFW и `iptables-legacy` не используются.
 - Файлы `/etc/sudoers.d/*` пишутся через временный файл с проверкой `visudo -cf`; при ошибке прежний файл остается без изменений.
-- Starship 1.27.0 (на Debian 13 — пакет `starship` из Debian), fnm 1.39.0, Go 1.27.3, gum 0.17.0 и `cuda-keyring` 1.1-1 закреплены по версии и SHA-256, записанной в скрипте; при несовпадении установка отклоняется. Исключение — Node.js: текущий LTS ставит fnm с nodejs.org по HTTPS, версия и сумма в репозитории не закреплены.
+- Конфиги терминала пишутся атомарно через временный файл в том же каталоге и `mv`; существующий чужой файл сохраняется в `*.backup.<время>.<суффикс>`, одинаковое содержимое не переписывается. Символическая ссылка заменяется, а не изменяется по месту.
+- Starship 1.28.0 (на Debian 13 — пакет `starship` из Debian), fnm 1.39.0, Go 1.27.5, JetBrainsMono Nerd Font 3.5.1, gum 0.17.0 и `cuda-keyring` 1.1-1 закреплены по версии и SHA-256, записанной в скрипте; при несовпадении установка отклоняется. Исключение — Node.js: текущий LTS ставит fnm с nodejs.org по HTTPS, версия и сумма в репозитории не закреплены.
 - Ключи репозиториев Docker и NVIDIA Container Toolkit принимаются только с закрепленным отпечатком основного ключа.
 - Загрузки идут только по HTTPS (и при редиректах): каждая попытка — не дольше 15 минут (gum — 5), повторы начинаются только в пределах этого же времени, так что загрузка завершается не позже чем примерно через 30 минут (gum — 10). Временные файлы — в уникальных каталогах `mktemp -d`, которые удаляются после установки, при ошибке и при выходе скрипта, в том числе по сигналу.
 - `upgrade-to-debian13.sh` сохраняет `/etc/ssh`, `authorized_keys` и состояние firewall в `/root/upgrade-backup-<TS>/`, защищает пакеты удаленного доступа от `autoremove` и после каждого шага проверяет `sshd` и прослушивание прежних портов.
@@ -200,7 +207,9 @@ TAG=v2026.10.21.1   # последний выпуск: https://github.com/snaply
 bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$TAG/optimize_vps.sh")
 ```
 
-Версии в заголовках скриптов (например, WSL2 4.1.0) относятся к отдельному скрипту, а тег выпуска — ко всему репозиторию. История изменений — в [CHANGELOG.md](CHANGELOG.md).
+Выпуск `v2026.10.21.1` вышел до добавления `optimize_vps_universal.sh`, поэтому в нем этого скрипта еще нет — для универсального хоста используйте `main` до следующего выпуска.
+
+Версии в заголовках скриптов (например, WSL2 4.2.0) относятся к отдельному скрипту, а тег выпуска — ко всему репозиторию. История изменений — в [CHANGELOG.md](CHANGELOG.md).
 
 ### Обновление
 

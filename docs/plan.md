@@ -1,6 +1,6 @@
 # План
 
-Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-12-19T12:05Z
+Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-12-19T12:46Z (открытых issues и вех нет)
 
 План — единый реестр задач и запись хода. Задачи и вехи трекера — его копия и вход для новых задач: у открытой задачи плана есть issue с ID в названии, вехой этапа и ссылкой на раздел задачи. Сначала обновляется план, затем трекер.
 
@@ -11,7 +11,8 @@
 1. Аудит 2026-10-20 — [веха](https://github.com/snaplyze/optimize-debian/milestone/1), выполнен 2026-10-21: все задачи DONE.
 2. Оформление и документация 2026-10-21 — [веха](https://github.com/snaplyze/optimize-debian/milestone/2), выполнен 2026-10-21 (PR #72): все задачи DONE; [очередь этапа](#очередь-этапа).
 3. Универсальный VPN-хост 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/3), выполнен 2026-12-19 (PR #77): все задачи DONE; [очередь этапа](#очередь-этапа).
-4. Swap и память малых VPS 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/4), открыт: задача [SWAP-1](#swap-1).
+4. Swap и память малых VPS 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/4), выполнен 2026-12-20: задача [SWAP-1](#swap-1) DONE.
+5. Терминал Noctalia, документация и актуализация 2026-12-19 — ветка `feat/terminal-noctalia-docs`: задачи TERM-1, DOC-7, REPO-1 DONE; [очередь этапа](#очередь-этапа-2026-12-19).
 
 ## Аудит 2026-10-20
 
@@ -541,7 +542,7 @@
 - Границы: новые файлы в корне и `.github/`, ссылки на Discussions в документах, настройки репозитория (описание, темы, вики, private vulnerability reporting).
 - Результат: у репозитория есть лицензия, политика безопасности и правила участия.
 - Приемка: `community/profile` — все пункты заполнены; GitHub определяет лицензию MIT (`licenseInfo`); `private-vulnerability-reporting` — `enabled`; ссылок на Discussions в документах нет.
-- Ход: выполнено 2026-10-21 — `LICENSE` (дословный текст MIT, правообладатель snaplyze, 2026), `SECURITY.md` (поддерживаемые версии: `main` и последний выпуск; сообщение только через https://github.com/snaplyze/optimize-debian/security/advisories/new; что приложить и что вычистить из логов; область), `CONTRIBUTING.md` (по AGENTS.md: issue, окружение, запуск только на одноразовой Debian, полная проверка, копии `lib/`, стиль, коммиты, PR, CI и форки, выпуски), `CODE_OF_CONDUCT.md` (официальный русский перевод Contributor Covenant 2.1; контакт — Report content и закрытая форма, без почты), формы issue «Ошибка» и «Предложение» (пустые issue выключены, ссылки на форму уязвимости и на документацию), шаблон PR по AGENTS.md, `.editorconfig`, `.gitattributes` (`*.yml`, `*.svg` — LF, `*.png` — binary). Настройки GitHub: описание на русском, 18 тем, вики выключена (была пустой), private vulnerability reporting — `{"enabled":true}`, удаление веток после слияния включено, кнопка merge commit выключена (ruleset и так требует линейную историю); Discussions не включались, ссылки на них убраны из README и руководств. Проверка: формы разобраны PyYAML и сверены со схемой issue forms; ревью — `CONTRIBUTING.md` описывал прежнюю проверку пробелов в CI, в форме не было окружения «Хост AmneziaVPN» — исправлено. После слияния (PR #72): `community/profile` — `health_percentage` 100, `license`, `code_of_conduct`, `contributing`, `pull_request_template` заполнены (поле `issue_template` API показывает только шаблоны Markdown, а формы YAML GitHub показывает с предпросмотром без ошибок, `contactLinks` из `config.yml` читаются); `licenseInfo` — `mit`.
+- Ход: выполнено 2026-10-21 — `LICENSE` (дословный текст MIT, правообладатель snaplyze, 2026), `SECURITY.md` (поддерживаемые версии: `main` и последний выпуск; сообщение только через https://github.com/snaplyze/optimize-debian/security/advisories/new; что приложить и что вычистить из логов; область), `CONTRIBUTING.md` (по AGENTS.md: issue, окружение, запуск только на одноразовой Debian, полная проверка, копии `lib/`, стиль, коммиты, PR, CI и форки, выпуски), `CODE_OF_CONDUCT.md` (официальный русский перевод Contributor Covenant 2.1; контакт — Report content и закрытая форма, без почты), формы issue «Ошибка» и «Предложение» (пустые issue выключены, ссылки на форму уязвимости и на документацию), шаблон PR по AGENTS.md, `.editorconfig`, `.gitattributes` (`*.yml`, `*.svg` — LF, `*.png` — binary). Настройки GitHub: описание на русском, 18 тем, вики выключена (была пустой), private vulnerability reporting — `{"enabled":true}`, удаление веток после слияния включено, кнопка merge commit выключена (ruleset и так требует линейную историю); Discussions не включались, ссылки на них убраны из README и руководств. Проверка: формы разобраны PyYAML и сверены со схемой issue forms; ревью — `CONTRIBUTING.md` описывал прежнюю проверку пробелов в CI, в форме не было окружения «Хост Amnezia» — исправлено. После слияния (PR #72): `community/profile` — `health_percentage` 100, `license`, `code_of_conduct`, `contributing`, `pull_request_template` заполнены (поле `issue_template` API показывает только шаблоны Markdown, а формы YAML GitHub показывает с предпросмотром без ошибок, `contactLinks` из `config.yml` читаются); `licenseInfo` — `mit`.
 
 #### CI-2
 
@@ -652,14 +653,14 @@
 **Универсальный `optimize_vps_universal.sh` вместо Amnezia-профиля.** Новая возможность (архитектура, сеть, безопасность) · P2 — нужен один профиль чистого VPN-хоста для WireGuard, AmneziaWG/Amnezia, Xray, OpenVPN, IPsec и других сервисов; текущие скрипты привязаны к Amnezia или к dev-стеку · уверенность высокая.
 
 - Доказательство: `optimize_amnezia_host.sh` (0.3.0) привязан к Amnezia: firewall открывает Xray 443/tcp и AmneziaWG 8443/udp, фаза `bootstrap` открывает весь UDP, Docker ставится по умолчанию, swap 2 ГиБ создается всегда, `unattended-upgrades` не ставится; `optimize_vps.sh` (3.0.0) ставит Go, fnm/Node, Docker, Fish, Starship, irqbalance и cleanup-скрипты, переключает iptables на legacy, открывает в UFW только 22/80/443 tcp (UDP 51820 закрыт), на RAM < 3 ГиБ задает swap 2xRAM и `swappiness = 60`; оба задают фиксированные 10G-значения (`nf_conntrack_max = 262144`, буферы 32/64 МиБ) без привязки к RAM и роли. Другие скрипты изучены: `optimize_mini_pc.sh` и `optimize_wsl2.sh` имеют собственные разошедшиеся sysctl-блоки (mini: 32 МиБ, `netdev_max_backlog = 16384`, `somaxconn = 8192`, `swappiness = 5`; WSL2: 64 МиБ, backlog 32768, `swappiness = 1`) и UFW/iptables-legacy; `upgrade-to-debian13.sh` относится только к обновлению ОС. В `main` после `v2026.10.21.1` новых коммитов нет. В `lib/common.sh` уже есть общие помощники: локали, APT, sudoers, время, шаблоны `unattended-upgrades`, сверка `sshd -T`.
-- Влияние: для WireGuard/OpenVPN/Xray приходится вручную переписывать чужой профиль или ставить лишний dev-стек; ошибки в firewall и SSH могут отрезать доступ; Amnezia-профиль тянет лишний Docker и открытый UDP.
+- Влияние: для WireGuard/OpenVPN/Xray приходится вручную переписывать чужой профиль или ставить лишний dev-стек; ошибки в firewall и SSH могут отрезать доступ; прежний профиль тянет лишний Docker и открытый UDP.
 - Решение: создать один файл `optimize_vps_universal.sh` (Debian 12/13, `--help`/`--version` без root, `OPTIMIZE_SOURCE_ONLY`, встроенные копии `lib/`, лог, `--yes`, флаги для неинтерактивного запуска) и удалить `optimize_amnezia_host.sh` с его руководством. Состав:
   1. **Каркас и безопасность.** Оператор (`--user`, `--create-user`, `--ssh-port`, публичный ключ), sudo через `common_safe_write_sudoers`, SSH drop-in `00-*.conf` с `sshd -t`/`sshd -T` и откатом, предупреждение о текущей сессии, обновление APT, локали, время (`common_enable_time_sync`), `unattended-upgrades` (security-only), Fail2Ban с `backend = systemd`, опционально лимит journald; без Go, Node/fnm, Fish, Starship, irqbalance, tmpfs, udev-планировщиков, cpu governor и cleanup-скриптов.
   2. **Ядро и сеть.** Debian 13 — штатное ядро; Debian 12 — опционально `--kernel-backports`; сторонние ядра и модифицированные BBR не используются. Модули `tcp_bbr`, `tun`, `wireguard`; `nft_tproxy` только с `--tproxy`. BBR; qdisc по флагу `--qdisc fq|fq_codel` (по умолчанию `fq`, для forwarder/gaming — `fq_codel`). Буферы адаптивно: `rmem_default/wmem_default` 262144–524288, `rmem_max/wmem_max` 16 МиБ до 4 ГиБ и 32 МиБ на 4 ГиБ+, `tcp_rmem/tcp_wmem` с тем же max, `optmem_max = 2097152`, `udp_rmem_min/udp_wmem_min = 16384`; без 64 МиБ на малых VPS и без копирования байтовых значений в `udp_mem` (там страницы). `netdev_max_backlog` 5000–16384, `somaxconn` 4096–8192, `tcp_fastopen = 3`, `tcp_slow_start_after_idle = 0`, `tcp_mtu_probing = 1`, `tcp_syncookies = 1`, `rp_filter = 2` (all/default), `tcp_tw_reuse = 1`, `tcp_fin_timeout = 15`. Conntrack: `nf_conntrack_max` 32768 до 1 ГиБ, 65536 на 1–2 ГиБ, 131072 на 4 ГиБ+, не 262144 по умолчанию; `nf_conntrack_udp_timeout = 60`, `udp_timeout_stream = 120`, `tcp_timeout_established = 1800` при NAT/forward. `ip_forward = 1` только для профилей/флага forward (WireGuard, Amnezia, OpenVPN, Docker), IPv6 forwarding только по флагу; без `vm.overcommit_memory = 1`, `kernel.pid_max = 65536`, `vm.min_free_kbytes = 65536`. GRO/GSO/TSO не выключать; RPS/XPS и `ethtool -L` — только при >1 vCPU и реальной нехватке очередей или в диагностике.
   3. **Firewall и сервисы.** Только nftables: атомарная проверка `nft -c -f`, `/etc/nftables.conf` с бэкапом и откатом; input policy drop; loopback, established/related, ICMP/ICMPv6 (PMTU/NDP), SSH-порт и явные `--allow tcp:...`/`--allow udp:...`; пресеты `--profile wireguard|amnezia|xray|openvpn|ipsec|docker` задают только порты и модули, протоколы не устанавливают. Не использовать UFW и iptables-legacy, не открывать весь UDP. Опциональный `--docker` с предупреждением о публикации портов Docker в обход input и проверкой `docker ps`/`ss -tulpn`; Xray — TCP 443 без TPROXY по умолчанию; WireGuard — UDP 51820 и forward/NAT. Forward-политика не ломает NAT приложений: явные правила для туннельных интерфейсов или настройка приложением.
   4. **Swap и Docker.** Swap по умолчанию не создавать; `--swap-size-gb N` (1–2 ГиБ для малых VPS) и `vm.swappiness = 10`; `--skip-swap` для совместимости с Amnezia-профилем. Docker CE только с `--docker` (vanilla, без override/daemon.json); Fish и Starship не ставить.
   5. **Удаление Amnezia-профиля и документация.** Удалить `optimize_amnezia_host.sh` и `docs/README_AMNEZIA_HOST.md`; создать `docs/README_VPS_UNIVERSAL.md` по единой структуре; обновить `README.md`, `AGENTS.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/plan.md`, `CHANGELOG.md`; заменить `tests/test_amnezia_host_profile.sh` на `tests/test_vps_universal.sh`; обновить `test_repository_hygiene`, `test_docs_links`, `test_truncated_download`, `test_embedded_copies`, `test_root_privileges_check` и ссылки на удаленный скрипт.
-- Результат: один универсальный профиль чистого VPN-хоста; Amnezia-профиль удален; WireGuard/Amnezia/Xray/OpenVPN/IPsec разворачиваются поверх него без лишнего ПО.
+- Результат: один универсальный профиль чистого VPN-хоста; прежний профиль удален; WireGuard/Amnezia/Xray/OpenVPN/IPsec разворачиваются поверх него без лишнего ПО.
 - Зависимости: нет.
 - Приемка: `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; в репозитории нет `optimize_amnezia_host.sh` и битых ссылок; тесты покрывают разбор флагов, генерацию sysctl для разного объема RAM, nftables-правила с SSH/портами/ICMP, отсутствие UFW/iptables-legacy, SSH drop-in с откатом, opt-in swap/Docker, `--help` без root; на одноразовой Debian 13 apply поднимает хост с nftables и только выбранными портами, повторный запуск идемпотентен, откат не оставляет SSH без доступа; production не затрагивается.
 - Запись: `DONE` (2026-12-19, PR #77): созданы веха [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) и issue [#75](https://github.com/snaplyze/optimize-debian/issues/75); решение владельца — имя `optimize_vps_universal.sh`, `optimize_amnezia_host.sh` удалить.
@@ -702,3 +703,132 @@
 - Решение владельца: не зафиксировано (вопрос 2026-12-19); рекомендуется вариант 2 — адаптивный disk swap по умолчанию для RAM <= 2 GiB с порогами 1/2 GiB, `--skip-swap`/`--no-swap` для отключения и явным `--swap-size-gb`.
 - Приемка: `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; тесты покрывают политику RAM, auto/explicit/off, активный swap, существующий файл, нехватку места, сбои и откат, идемпотентность; help/docs/README/CHANGELOG/версия согласованы; в одноразовом Debian 13 создание swap реально проверено, production не затрагивался.
 - Запись: `TODO` (2026-12-19): созданы веха [Swap и память малых VPS 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/4) и issue [#78](https://github.com/snaplyze/optimize-debian/issues/78); решение владельца ожидается; следующий шаг — подтвердить вариант 2 и реализовать по пунктам 1–5.
+
+
+## Терминал Noctalia, документация и актуализация 2026-12-19
+
+База: `d3b9eba` (`main`, 2026-12-19). Работа ведется в текущей рабочей копии на ветке `feat/terminal-noctalia-docs`; открытых issues и вех в трекере нет, публикация не выполнялась. Дата: 2026-12-19.
+
+### Очередь этапа 2026-12-19
+
+| # | ID | P | Задача | Зависит от | Статус | Issue |
+|---|---|---|---|---|---|---|
+| 1 | [TERM-1](#term-1) | P2 | Общий терминальный профиль Noctalia LightGray во всех `optimize_*.sh` | — | DONE | — (локальная работа) |
+| 2 | [DOC-7](#doc-7) | P2 | Полное обновление документов, главной страницы, шаблонов и картинок; убрать прежний бренд Amnezia | — | DONE | — (локальная работа) |
+| 3 | [REPO-1](#repo-1) | P2 | Актуализация пинов, CI и надежности по итогам аудита | TERM-1 | DONE | — (локальная работа) |
+| 4 | AUD-6 | P2/P3 | Остаточные улучшения аудита (строгий режим, shellcheck 0.12, actionlint, релизный preflight и другие) | — | TODO | — (нужен issue перед реализацией) |
+
+### Задачи этапа
+
+#### TERM-1
+
+**Общий терминальный профиль Noctalia LightGray во всех `optimize_*.sh`.** Новая возможность · P2 — визуал терминала в VPS, Mini PC, WSL2 и универсальном хосте должен совпадать с `noctalia-dots`, но текущие скрипты ограничивались `starship preset nerd-font-symbols` без палитры, шрифта и конфигов терминала; способ установки зависел от версии Starship · уверенность высокая (код и локальный репозиторий `../noctalia-dots`).
+
+- Доказательство: в `noctalia-dots` терминал задают `fish/config.fish`, `starship.toml` (палитра `noctalia`, `add_newline = false`, `[palettes.noctalia]`, 360 строк), `kitty/kitty.conf` + `themes/noctalia.conf`, `fontconfig/fonts.conf` и `atuin/config.toml`; `starship preset nerd-font-symbols` на 1.28.0 выдает 318 строк и отличается от отслеживаемого файла. В `lib/common.sh` `common_setup_fish` вызывал `starship preset`, перезаписывал файл без бэкапа и не ставил шрифты/конфиги; `optimize_vps_universal.sh` не имел терминального профиля.
+- Влияние: у пользователей другой prompt, палитра и шрифт; возможна потеря чужого `~/.config/starship.toml`; при обновлении Starship конфиг мог поменяться.
+- Решение: общий `common_setup_terminal_profile` и статические рендереры конфигов в `lib/common.sh`; `common_write_user_config` пишет атомарно через временный файл и `mv -T`, одинаковый файл не переписывает, чужой копирует в `<файл>.backup.<время>.<суффикс>` с владельцем и правами, симлинк заменяет; `common_setup_fish` вызывает профиль для каждого пользователя (а Bash-шаг пишет только `.bashrc`, поэтому при отключенном `INSTALL_FISH` в Mini PC и WSL2 терминальный профиль не навязывается). Fish получает интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv` и сокращения Noctalia, необязательные утилиты ставятся только при наличии в APT (`zoxide`, `direnv`, `duf`; на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`). JetBrainsMono Nerd Font 3.5.1 закреплен в `common_pinned_download` (URL и SHA-256) и ставится в `/usr/local/share/fonts/JetBrainsMonoNerd` с `fc-cache`. В `optimize_vps_universal.sh` профиль включается только флагом `--terminal` (по умолчанию минимальный хост), конфиги и шрифты пишутся для root и оператора. Версии: VPS 3.1.0, Mini PC 2.1.0, WSL2 4.2.0, универсальный хост 2.0.0.
+- Границы: `lib/common.sh`, встроенные копии в четырех `optimize_*.sh`, их шаги установки, `tests/*`, `docs/*`, `README.md`, `AGENTS.md`, `CHANGELOG.md`.
+- Результат: у всех `optimize_*.sh` одинаковый терминальный профиль Noctalia LightGray, воспроизводимый без зависимости от версии Starship; у универсального хоста он opt-in.
+- Приемка: `bash -n`, `shellcheck`, все `tests/*.sh`; `test_shell_config.sh` проверяет содержимое всех конфигов, атомарную запись, бэкап чужого файла, права, идемпотентность и отсутствие runtime `starship preset`; `test_downloads.sh` проверяет пин Nerd Font 3.5.1 и установку из архива; `test_vps_universal.sh` проверяет `--terminal` и отказ от удаленного профиля `amnezia`; реальный архив JetBrainsMono.tar.xz скачан, SHA-256 сверен, в изолированный каталог установлено 96 TTF; конфиги записаны во временный домашний каталог и разобраны `fish -n` и `bash -n`.
+- Ход: выполнено 2026-12-19 — добавлены `common_render_starship_config`, `common_render_kitty_config`, `common_render_kitty_theme`, `common_render_fontconfig`, `common_render_atuin_config`, `common_ensure_user_dir`, `common_write_user_config`, `common_setup_terminal_profile`, `common_install_nerd_font`, `common_install_terminal_tools`; обновлены `common_pinned_download`, `common_render_fish_config`, `common_setup_fish`, `common_setup_bashrc`; копии синхронизированы во всех четырех скриптах (221 копия в `test_embedded_copies.sh`). В `optimize_vps_universal.sh` добавлены флаг `--terminal`, шаг `configure_terminal` и группа встроенных копий. По итогам независимого ревью исправлено: `common_setup_bashrc` больше не вызывает терминальный профиль (в Mini PC и WSL2 при `INSTALL_FISH=false` профиль не навязывается), `common_install_nerd_font` идемпотентен без `fc-list` по установленному файлу, добавлены тесты симлинка, сбоя бэкапа, архива без TTF и расширенная проверка отсутствия бренда/профиля в пользовательских файлах, универсальный `configure_terminal` не пишет успех при предупреждениях, уточнены списки утилит и формулировки в доках. Ограничение: запуск kitty в GUI не проверялся; в Debian 12 пакет kitty старый и может игнорировать отдельные ключи конфига, конфиг безвреден и проверен как файл; на реальной Debian-машине скрипты не запускались (использованы моки и изолированные каталоги).
+
+#### DOC-7
+
+**Полное обновление документов и главной страницы, удаление прежнего бренда Amnezia из документов и картинок.** Документация · P2 — после перехода на универсальный хост в шаблонах и картинках оставались упоминания прежнего бренда, а руководства и README расходились с кодом (битый пример тега универсального скрипта, устаревшие версии, неполные описания) · уверенность высокая.
+
+- Доказательство: поиск по прежнему бренду находил `.github/ISSUE_TEMPLATE/config.yml:8`, `bug_report.yml:35`, `pull_request_template.md:17`, `docs/assets/banner-light.svg:3,17`, `banner-dark.svg:3,17`, `social-preview.svg:3,17`; `social-preview.png` визуально содержал старую строку. `docs/README_VPS_UNIVERSAL.md:149-150` предлагал скачать `optimize_vps_universal.sh` с тега `v2026.10.21.1`, которого в этом выпуске нет (HTTP 404); README не включал универсальный скрипт в гарантию полной загрузки; в ARCHITECTURE отсутствовали шаг синхронизации времени и группа терминального профиля; в руководстве универсального хоста неверно описывались conntrack при `--forward-ipv6` и откат SSH при `sshd -T`.
+- Влияние: пользователь видит рекламу удаленного продукта и неработающую команду закрепленного запуска, а документация не описывает новое поведение.
+- Решение: обновить `README.md`, `docs/README_VPS.md`, `docs/README_MINI_PC.md`, `docs/README_WSL2.md`, `docs/README_VPS_UNIVERSAL.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, `SECURITY.md`, шаблоны issue/PR; убрать прежний бренд из всех пользовательских документов, шаблонов и SVG; перерисовать `social-preview.png` из SVG (1280×640); удалить профиль `amnezia` из кода, тестов и руководства (оставлен только внутренний разбор старых SSH drop-in по заголовку для совместимости); исправить найденные расхождения; перекрасить терминальный макет баннеров в палитру Noctalia LightGray.
+- Границы: документы, шаблоны, `docs/assets`, `CHANGELOG.md`, `docs/plan.md`; код меняется только в части удаления профиля `amnezia` и документации.
+- Результат: в пользовательских документах, шаблонах и картинках нет прежнего бренда и профиля amnezia; версии, команды и таблицы соответствуют коду; картинка для соцсетей совпадает с SVG.
+- Приемка: `tests/test_docs_links.sh` и `tests/test_repository_hygiene.sh` PASS; `grep -RIn -i amnezia` по README, `docs/README*.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, шаблонам и SVG пуст; `docs/README_VPS_UNIVERSAL.md` содержит `--terminal` и не содержит упоминаний прежнего бренда и профиля amnezia; PNG 1280×640.
+- Ход: выполнено 2026-12-19 — обновлены перечисленные файлы, удалены упоминания прежнего бренда и профиля `amnezia`, перегенерированы SVG/PNG, добавлено примечание о том, что выпуск `v2026.10.21.1` еще не содержит `optimize_vps_universal.sh`, исправлены conntrack-условие, откат SSH, версии пинов и состав групп в ARCHITECTURE.
+
+#### REPO-1
+
+**Актуализация пинов, CI и надежности по итогам аудита 2026-12-19.** Надежность, обновления · P2 — устаревшие пины и несколько дефектов, найденных при аудите, не покрывались проверками · уверенность высокая.
+
+- Доказательство: `common_pinned_download` содержал Starship 1.27.0 и Go 1.27.3 при актуальных 1.28.0 и 1.27.5; Nerd Font не был закреплен; CI не проверял, что раннер не root, из-за чего root-only проверки могли молча пропускаться; в VPS/Mini PC публичный IP запрашивался по HTTP без `--proto`; бэкапы `/etc/ssh/sshd_config` и `/etc/sysctl.conf` в VPS имели только дату; в универсальном хосте оставалась мертвая переменная `nft_tmp`; проверка CRLF не охватывала YAML/TXT/`.editorconfig`; `SECURITY.md` не отмечал исключение Node.js LTS.
+- Влияние: устаревшие версии инструментов, риск ложного зеленого CI и потери бэкапа при повторном запуске в тот же день, нестрогая загрузка IP.
+- Решение: обновить URL и SHA-256 Starship и Go, добавить пин JetBrainsMono Nerd Font 3.5.1; добавить шаг CI `Runner preflight`; перевести запросы публичного IP на HTTPS с `--proto '=https' --proto-redir '=https'` и таймаутами; добавить время в имена бэкапов VPS; удалить `nft_tmp`; расширить проверку CRLF; уточнить `SECURITY.md`; добавить тесты пинов и удаленного профиля.
+- Границы: `lib/common.sh` и встроенные копии, `optimize_vps.sh`, `optimize_mini_pc.sh`, `optimize_vps_universal.sh`, `.github/workflows/ci.yml`, `SECURITY.md`, тесты, документация версий.
+- Результат: пины соответствуют актуальным стабильным релизам на 2026-12-19, CI требует не-root раннер, мелкие дефекты закрыты.
+- Приемка: `test_downloads.sh` проверяет пины Starship 1.28.0, Go 1.27.5, Nerd Font 3.5.1; `bash -n`, `shellcheck -- *.sh lib/*.sh tests/*.sh`, все `tests/*.sh`, `git diff --check` PASS; `--help` всех пяти скриптов работает без root, `--version` универсального хоста печатает `2.0.0`; MIME/ссылки и гигиена дерева проходят.
+- Ход: выполнено 2026-12-19 — обновлены пины и копии, добавлен CI preflight, HTTPS для IP, временные суффиксы бэкапов, расширена CRLF-проверка, исправлена `SECURITY.md`; все проверки PASS. Остаточные пункты вынесены в AUD-6.
+
+## Аудит 2026-12-19
+
+- Дата: 2026-12-19; база: `d3b9eba` (`main`), проверяемая ветка `feat/terminal-noctalia-docs`; репозиторий публичный, трекер публичный; открытых issues и вех нет.
+- Охват: все 55 отслеживаемых файлов (`git ls-files`), 100% распределены по S1–S9; исключений нет. Области: архитектура/безопасность/данные (4), производительность (5), тесты (6), CI/доставка (7), ревью (8), чистка (9), спецификация (10), отладка (11), скорость CI/тестов (12), UX/адаптивность (13, для CLI — удобство и справка), надежность/ресурсы (15), обновления/лицензии (16), идеи (17), документация (19).
+- Метод: чтение кода, `lib/`, тестов, документов и `noctalia-dots`; три параллельных read-only исследования (документы и Amnezia, терминальный профиль, практики репозитория/CI/пины); прогон базовых проверок на снимке `d3b9eba` (синтаксис, shellcheck 0.11.0, 19 тестов — PASS) и повторный прогон после правок; проверка доступности пакетов Debian 12/13 в контейнерах и релизов через GitHub API; живой тест загрузки и распаковки Nerd Font 3.5.1 в изолированный каталог (96 TTF, SHA-256 PASS); запись конфигов в изолированный home (все шесть файлов, `fish -n`, `bash -n` — PASS).
+- Ограничение: целевые Debian-машины/VPS не запускались (одноразовой машины не было), GUI kitty не запускался; поведение на целевой системе без отдельного прогона остается проверенным моками и тестами.
+
+### Карта разделов
+
+| Раздел | Пути | Роль | Объем | Входы/контракт | Доверие | Зависимости | Риск |
+|---|---|---|---|---|---|---|---|
+| S1 | `lib/common.sh`, `lib/tui.sh` | общие функции, TUI, загрузки, терминальный профиль, sudoers, SSH, APT | 2248 строк | аргументы функций; `--help`, `OPTIMIZE_SOURCE_ONLY`, пользовательские файлы | внешние загрузки только HTTPS + SHA-256/отпечаток; пользовательские файлы не доверенные | bash, curl, apt, systemd, gpg, tar/unzip, xz | высокий (общий код всех скриптов) |
+| S2 | `optimize_vps.sh` | VPS-профиль | 4344 строки | `--help`; интерактивные ответы; root | выполняет загрузки и меняет систему | S1, `lib/tui.sh`, APT, Docker, kernel | высокий |
+| S3 | `optimize_vps_universal.sh` | универсальный VPN-хост | 3378 строк | флаги `--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--qdisc`, `--tproxy`, `--terminal`, `--yes` | внешние ключи/загрузки с пинами; ввод флагов валидируется | S1 (встроенные копии), nftables, systemd | высокий |
+| S4 | `optimize_mini_pc.sh` | Mini PC-профиль | 4203 строки | `--help`; меню; root | как S2 | S1, `lib/tui.sh`, Samba, Docker, kernel | высокий |
+| S5 | `optimize_wsl2.sh` | WSL2-профиль | 4453 строки | `--help`; меню; root; проверка WSL2 | как S2 | S1, `lib/tui.sh`, Docker, NVIDIA/CUDA | высокий |
+| S6 | `upgrade-to-debian13.sh` | обновление Debian 11/12 → 13 | 1329 строк | `--yes`, `--allow-two-hop-no-reboot`, `--help`; root | APT-источники и бэкапы проверяются | bash, apt, sshd, systemd | высокий (необратимое обновление ОС) |
+| S7 | `tests/*.sh` (19 файлов) | поведенческие и гигиенические тесты | 7735 строк | временные каталоги `mktemp`, моки, файлы фикстур | тестовые данные локальные; сеть не требуется, кроме локальных моков | bash, shellcheck, tar, gpg, python3 | средний |
+| S8 | `README.md`, `CHANGELOG.md`, `docs/**` (14 файлов) | пользовательская документация, архитектура, план, SVG/PNG | 3360 строк (без плана 2564) | Markdown/ссылки/якоря, скрипты-источники истины | внешние ссылки не проверяются офлайн | скрипты, тесты docs_links/repository_hygiene | средний |
+| S9 | `.github/**` (6), `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `LICENSE`, `.editorconfig`, `.gitattributes`, `.gitignore`, `CLAUDE.md` (15 файлов) | CI, шаблоны, правила и метаданные | ~700 строк | workflow YAML, issue forms, правила | CI исполняет только доверенный код на self-hosted; fork -> hosted fail-closed | GitHub Actions, self-hosted runner | средний |
+
+Итого: 55 файлов = S1(2) + S2–S6(5) + S7(19) + S8(14) + S9(15). Исключения: нет.
+
+### Матрица покрытия
+
+Обозначения: П — проверено и исправлено/подтверждено, Ч — проверено частично (есть ограничение), НП — неприменимо, Н — не проверялось.
+
+| Раздел | Архит./безоп./данные (4) | Произв. (5) | Тесты (6) | CI/доставка (7) | Ревью (8) | Чистка (9) | Спец. (10) | Отладка (11) | Скорость CI/тестов (12) | UX/дост. (13) | Полнота/удобство (14) | Надежн./ресурсы (15) | Обновл./лицензии (16) | Идеи (17) | Доки (19) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S1 | П | Ч (без замеров на VPS) | П | П | П | П | П | П | Ч (локальные тесты ~10 с, CI ~30 с по прошлой записи) | НП (CLI) | П (справка/флаги) | П | П (пины 1.28.0/1.27.5/3.5.1) | П | П |
+| S2 | П | Ч | П | П | П | П | П | П | Ч | НП (CLI) | П | П (HTTPS IP, бэкап с временем) | П | П | П |
+| S3 | П | Ч | П | П | П | П | П | П | Ч | НП (CLI) | П | П (nft_tmp удален) | П | П | П |
+| S4 | П | Ч | П | П | П | П | П | П | Ч | НП (CLI) | П | П (HTTPS IP) | П | П | П |
+| S5 | П | Ч | П | П | П | П | П | П | Ч | НП (CLI) | П | П | П | П | П |
+| S6 | П | Ч | П | П | П | П | П | П | Ч | НП (CLI) | П | П | П | П | П |
+| S7 | П | НП | П | П | П | П | П | П | Ч | НП | П | П | П | П | П |
+| S8 | П | НП | П | П | П | П | П | НП | НП | НП (изображения и CLI) | П | П | П | П | П |
+| S9 | П | НП | П | П | П | П | П | НП | НП | НП | П | П | П | П | П |
+
+### Бэкенд × интерфейс (CLI/справка/документация)
+
+| Возможность/контракт | Реализация | CLI/справка | Тесты | Документация | Статус |
+|---|---|---|---|---|---|
+| `--help`/`--version` без root, неизвестный аргумент — код 2 | `optimize_*`, `upgrade-to-debian13.sh` | `--help`/`--version` | `test_truncated_download.sh`, `test_vps_universal.sh`, `test_root_privileges_check.sh` | README + 5 руководств | П |
+| Терминальный профиль Noctalia LightGray | `lib/common.sh`, все `optimize_*.sh` | `--terminal` у универсального; авто у VPS/Mini/WSL2 | `test_shell_config.sh`, `test_downloads.sh`, `test_vps_universal.sh` | README, руководства VPS/Mini/WSL2/Universal, ARCHITECTURE | П |
+| Профили и порты универсального хоста | `parse_args`/`add_profile`/`render_nftables_conf` | `--profile`, `--allow`, `--forward*` | `test_vps_universal.sh` | README_VPS_UNIVERSAL | П |
+| Удаленный профиль `amnezia` | удален из `validate_profile`/`add_profile`/usage | `--profile amnezia` — ошибка | `test_vps_universal.sh` | нет упоминаний в пользовательских доках | П |
+| SSH hardening и sudoers | `lib/common.sh` + скрипты | шаги без флагов, откат при ошибке | `test_ssh_helpers.sh`, профильные тесты | 5 руководств | П |
+| Бэкапы и откат | `common_write_user_config`, `upgrade-to-debian13.sh` | автоматические `*.backup.*`, `/root/upgrade-backup-*` | `test_shell_config.sh`, `test_upgrade_to_debian13.sh` | руководства, таблицы файлов | П |
+| Загрузки с SHA-256/отпечатком | `common_pinned_download`, `common_fetch_verified`, `common_apt_key_pin` | без флагов; ошибка при несовпадении | `test_downloads.sh` | README, SECURITY, ARCHITECTURE | П |
+| CI `checks` и граница форков | `.github/workflows/ci.yml` | — | `test_repository_hygiene.sh`, `test_docs_links.sh` | ARCHITECTURE, CONTRIBUTING, AGENTS | Ч (PR из форка не одобрялся; self-hosted runner проверен по прошлой записи) |
+
+### Стыки разделов
+
+- **Код ↔ документация:** версии, пины и флаги исправлены в README, руководствах и ARCHITECTURE; добавлены проверки версий в таблице README и отсутствия упоминаний прежнего бренда и профиля amnezia в README и руководстве универсального хоста; остаточных расхождений по ключевым утверждениям не найдено.
+- **S1 ↔ S2–S5:** все встроенные копии функций `lib/common.sh` сверены `declare -f` (`221` копия, PASS); `common_setup_fish` вызывает `common_setup_terminal_profile`, а `common_setup_bashrc` пишет только `.bashrc`; при отключенном Fish в Mini PC/WSL2 терминальный профиль не навязывается.
+- **CLI ↔ тесты ↔ документация:** `--terminal` и удаленный `amnezia` отражены в коде, тестах, README и руководстве; `--help` всех пяти скриптов проверен вручную и тестами.
+- **CI ↔ тесты:** найден риск ложного PASS под root; добавлен `Runner preflight`, который падает до shellcheck и тестов.
+- **Данные ↔ бэкапы:** пользовательские конфиги терминала и `.bashrc` не перезаписываются при совпадении и сохраняют чужие файлы; симлинк заменяется, а не изменяется по месту; в VPS добавлено время в имена sshd/sysctl-бэкапов.
+
+### Находки и очередь
+
+| ID | S | Тип | P | Суть | Доказательство | Решение/статус |
+|---|---|---|---|---|---|---|
+| TERM-1 | S1, S2–S5 | новая возможность | P2 | нет общего терминального профиля Noctalia LightGray, `starship preset` нестабилен, нет Nerd Font/kitty/fontconfig/atuin | `lib/common.sh:1289-1306` (до правки), `../noctalia-dots/.../starship.toml` | DONE: статические рендереры, атомарная запись с бэкапом, пин Nerd Font 3.5.1, `--terminal` |
+| DOC-7 | S8, S9 | документация/бренд | P2 | остаточные упоминания прежнего бренда в шаблонах и картинках; битый тег универсального скрипта; устаревшие версии и неточности | grep и HTTP 404 для `v2026.10.21.1/optimize_vps_universal.sh` | DONE: README/доки/шаблоны/SVG/PNG обновлены |
+| REPO-1 | S1–S5, S9 | обновление/надежность | P2 | устаревшие пины Starship/Go, нет пина Nerd Font; CI допускал root; HTTP IP; дата-бэкапы; `nft_tmp`; CRLF неполный; SECURITY без исключения Node.js | отчет аудита, grep, релизы GitHub/Go | DONE: пины, CI preflight, HTTPS, время, чистка, тест |
+| AUD-6 | S1–S9 | ревью/обновление/идеи | P2/P3 | остаточные улучшения: `set -Eeuo pipefail` в VPS/Mini, shellcheck 0.12 (новый SC2337), `actionlint`, обновление `actions/checkout`/оценка `gum` 2.x, релизный preflight/проверка доступности тегов, проверка внешних ссылок, обработка ошибок `chown` fnm, Dependabot с учетом trust-условия, CI-кэш | `tests/test_optimize_distro_support.sh`, `lib/tui.sh`, `ci.yml`, `docs/ARCHITECTURE.md` | TODO: не входило в текущий объем; перед реализацией создать issue в трекере |
+| AUD-7 | S2–S5 | гипотеза/ограничение | P3 | запуск kitty 0.26.5 на Debian 12 с новыми ключами конфига и реальный прогон скриптов на Debian 12/13 не проверялись | нет одноразовой VM/рабочего стола | TODO: проверить на VM Debian 12/13, при необходимости версионировать конфиг kitty |
+
+### Итог аудита
+
+- Карта: 55/55 файлов, 9 разделов, исключений нет.
+- Покрытие: S1–S9 проверены по коду и тестам; производительность и реальный запуск на целевой Debian ограничены (Ч/гипотезы AUD-7); UI/адаптивность неприменимы (CLI), удобство CLI/справки проверено.
+- Приемка изменений: `bash -n` всех скриптов и тестов — PASS; `shellcheck -- *.sh lib/*.sh tests/*.sh` (0.11.0) — PASS; все `tests/*.sh` — PASS; `git diff --check` — PASS; `test_embedded_copies.sh` — 221 копия PASS; `docs`-ссылки и гигиена — PASS; реальная загрузка Nerd Font 3.5.1 — PASS (96 TTF); временный home с конфигами — PASS (`fish -n`, `bash -n`); `--help`/`--version` без root — PASS.
+- Остаточные риски: нет живого прогона на Debian 12/13 и GUI kitty; открытые пункты AUD-6/AUD-7; публикация ветки/tracker не выполнялась.

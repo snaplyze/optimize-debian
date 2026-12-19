@@ -68,10 +68,11 @@ test_release_and_validation_helpers() {
         validate_qdisc fq && validate_qdisc fq_codel
         ! validate_qdisc pfifo || die "unknown qdisc must be rejected"
 
-        for profile in wireguard amnezia xray openvpn ipsec docker; do
+        for profile in wireguard xray openvpn ipsec docker; do
             validate_profile "$profile" || die "profile $profile must be accepted"
         done
         ! validate_profile bad || die "unknown profile must be rejected"
+        ! validate_profile amnezia || die "the removed amnezia profile must be rejected"
 
         validate_username snaplyze
         ! validate_username 1234 || die "numeric-only usernames must be rejected"
@@ -103,7 +104,7 @@ test_parse_args_defaults_options_and_profiles() {
             ASSUME_YES=false; CREATE_USER=false; SKIP_SWAP=false
             SWAP_SIZE_GB=0; SWAP_SIZE_SET=false
             INSTALL_DOCKER=false; INSTALL_KERNEL_BACKPORTS=false
-            INSTALL_JOURNALD_LIMIT=false; ENABLE_TPROXY=false
+            INSTALL_JOURNALD_LIMIT=false; INSTALL_TERMINAL=false; ENABLE_TPROXY=false
             FORWARD=false; FORWARD_IPV6=false; QDISC=fq
         }
 
@@ -114,7 +115,7 @@ test_parse_args_defaults_options_and_profiles() {
         [ "$QDISC" = fq ] || die "default qdisc changed"
         [ "$SWAP_SIZE_GB" = 0 ] && ! $SWAP_SIZE_SET || die "swap must be disabled by default"
         ! $INSTALL_DOCKER && ! $CREATE_USER && ! $SKIP_SWAP && ! $ASSUME_YES || die "default flags changed"
-        ! $INSTALL_KERNEL_BACKPORTS && ! $INSTALL_JOURNALD_LIMIT && ! $ENABLE_TPROXY || die "optional flags must default off"
+        ! $INSTALL_KERNEL_BACKPORTS && ! $INSTALL_JOURNALD_LIMIT && ! $INSTALL_TERMINAL && ! $ENABLE_TPROXY || die "optional flags must default off"
         ! $FORWARD && ! $FORWARD_IPV6 || die "forwarding must be off by default"
         [ "${#ALLOW_TCP[@]}" = 0 ] && [ "${#ALLOW_UDP[@]}" = 0 ] && [ "${#PROFILES[@]}" = 0 ] || die "default lists must be empty"
 
@@ -126,7 +127,7 @@ test_parse_args_defaults_options_and_profiles() {
             --allow tcp:8443 --allow udp:8444 --allow tcp:8443 --allow udp:8444 \
             --profile wireguard --profile xray --profile wireguard \
             --forward --forward-ipv6 --tproxy --qdisc fq_codel --kernel-backports \
-            --swap-size-gb 2 --docker --journald-limit --yes
+            --swap-size-gb 2 --docker --journald-limit --terminal --yes
         [ "$TARGET_USER" = ops ] || die "--user not applied"
         $CREATE_USER || die "--create-user not applied"
         [ "$SSH_PUBLIC_KEY" = "ssh-ed25519 AAAA k" ] || die "--ssh-public-key not applied"
@@ -134,7 +135,7 @@ test_parse_args_defaults_options_and_profiles() {
         [ "$SSH_PORT" = 2222 ] || die "--ssh-port not applied"
         [ "$QDISC" = fq_codel ] || die "--qdisc not applied"
         [ "$SWAP_SIZE_GB" = 2 ] && $SWAP_SIZE_SET || die "--swap-size-gb not applied"
-        $INSTALL_DOCKER && $INSTALL_KERNEL_BACKPORTS && $INSTALL_JOURNALD_LIMIT || die "optional flags not applied"
+        $INSTALL_DOCKER && $INSTALL_KERNEL_BACKPORTS && $INSTALL_JOURNALD_LIMIT && $INSTALL_TERMINAL || die "optional flags not applied"
         $ENABLE_TPROXY && $FORWARD && $FORWARD_IPV6 && $ASSUME_YES || die "boolean flags not applied"
         [ "${ALLOW_TCP[*]}" = "8443 443" ] || die "TCP list must deduplicate and merge profile ports: ${ALLOW_TCP[*]}"
         [ "${ALLOW_UDP[*]}" = "8444 51820" ] || die "UDP list must deduplicate and merge profile ports: ${ALLOW_UDP[*]}"
@@ -145,10 +146,6 @@ test_parse_args_defaults_options_and_profiles() {
         parse_args --user ops --profile wireguard
         [ "${ALLOW_UDP[*]}" = 51820 ] && $FORWARD || die "wireguard profile ports/forward"
         ! $ALLOW_ESP || die "wireguard must not add ESP"
-
-        reset_args
-        parse_args --user ops --profile amnezia
-        [ "${ALLOW_TCP[*]}" = 443 ] && [ "${ALLOW_UDP[*]}" = 8443 ] && $FORWARD || die "amnezia profile"
 
         reset_args
         parse_args --user ops --profile xray
@@ -205,9 +202,11 @@ test_parse_args_rejects_invalid_input() {
         run_status parse_args --user ops --allow udp:70000
         assert_failed "--allow port > 65535 must fail"
 
-        run_status parse_args --user ops --profile something-else
-        assert_failed "invalid profile must fail"
-        assert_out "Unsupported profile" "invalid profile message"
+        for profile in something-else amnezia; do
+            run_status parse_args --user ops --profile "$profile"
+            assert_failed "invalid profile $profile must fail"
+            assert_out "Unsupported profile" "invalid profile message"
+        done
         run_status parse_args --user ops --qdisc pfifo
         assert_failed "invalid qdisc must fail"
         assert_out "Unsupported qdisc" "invalid qdisc message"
@@ -247,6 +246,7 @@ test_parse_args_rejects_invalid_input() {
         assert_out "--allow tcp:<port>" "--help must document --allow"
         assert_out "--swap-size-gb <N>" "--help must document swap"
         assert_out "--docker" "--help must document Docker"
+        assert_out "--terminal" "--help must document --terminal"
         assert_out "--version" "--help must document --version"
         assert_no_out "snaplyze" "usage must not hard-code a personal default user"
 
@@ -1218,6 +1218,46 @@ test_product_paths_default_to_system_locations() {
 
 # --- main wiring, hygiene and docs ----------------------------------------
 
+test_configure_terminal_opt_in() {
+    run_case '
+        TARGET_USER=ops
+        mkdir -p "$T/root_home" "$T/ops_home"
+        common_user_home() {
+            case "$1" in
+                root) printf "%s\n" "$T/root_home" ;;
+                ops) printf "%s\n" "$T/ops_home" ;;
+                *) return 1 ;;
+            esac
+        }
+        common_safe_install() { event "install $*"; }
+        common_install_starship() { event starship; }
+        common_install_nerd_font() { event font; }
+        common_install_terminal_tools() { event tools; }
+        common_setup_fish() { event "fish $1 $3"; }
+        common_setup_bashrc() { event "bash $1 $3"; }
+
+        INSTALL_TERMINAL=false
+        run_status configure_terminal
+        assert_rc 0 "disabled terminal profile"
+        assert_out "Skipping terminal profile" "terminal profile must be opt-in"
+        assert_no_event_matches "^fish "
+        assert_no_event starship
+
+        : > "$EVENTS"
+        INSTALL_TERMINAL=true
+        run_status configure_terminal
+        assert_rc 0 "enabled terminal profile"
+        assert_event_matches "^fish root vps$"
+        assert_event_matches "^fish ops vps$"
+        assert_event_matches "^bash root vps$"
+        assert_event_matches "^bash ops vps$"
+        assert_event starship
+        assert_event font
+        assert_event tools
+        assert_event_matches "^install .*fish .*fontconfig .*fonts-jetbrains-mono"
+    '
+}
+
 test_main_step_order_and_options() {
     run_case '
         reset_steps() {
@@ -1225,7 +1265,7 @@ test_main_step_order_and_options() {
             for step in require_supported_debian_release validate_target_user confirm_execution \
                 warn_if_login_user_not_target_user install_base_packages configure_locales \
                 install_backports_kernel create_target_user_if_needed ensure_target_user_privileges \
-                configure_time_sync configure_unattended_upgrades configure_swap install_docker_ce \
+                configure_time_sync configure_terminal configure_unattended_upgrades configure_swap install_docker_ce \
                 configure_sysctl configure_fail2ban configure_journald_limit configure_ssh_hardening \
                 configure_firewall report_docker_published_ports print_summary; do
                 eval "$step() { event $step; }"
@@ -1233,6 +1273,7 @@ test_main_step_order_and_options() {
             TARGET_USER=ops
             INSTALL_DOCKER=false
             INSTALL_JOURNALD_LIMIT=false
+            INSTALL_TERMINAL=false
             SWAP_SIZE_GB=0
             FORWARD=false
             SKIP_SWAP=false
@@ -1250,6 +1291,7 @@ test_main_step_order_and_options() {
         assert_event install_base_packages
         assert_event configure_unattended_upgrades
         assert_event configure_locales
+        assert_event configure_terminal
         assert_event configure_fail2ban
         assert_no_event install_docker_ce
         assert_no_event configure_journald_limit
@@ -1266,6 +1308,8 @@ test_main_step_order_and_options() {
         assert_event report_docker_published_ports
         assert_before configure_fail2ban configure_journald_limit
         assert_before configure_journald_limit configure_ssh_hardening
+        assert_before configure_time_sync configure_terminal
+        assert_before configure_terminal configure_unattended_upgrades
     '
     run_case '
         unset SUDO_USER || true
@@ -1289,13 +1333,15 @@ test_non_root_guard_and_script_shape() {
 
 test_script_stays_minimal() {
     local script="$ROOT_DIR/optimize_vps_universal.sh" pattern
-    for pattern in 'exec fish' 'nerd-font-symbols' 'fnm env' 'starship' 'linux-xanmod' \
-        'irqbalance' 'tmpfs' 'udev' 'governor' '/etc/docker/daemon.json' 'docker\.service\.d/override\.conf' \
-        'iptables-legacy' 'ufw ' 'update-alternatives' 'overcommit_memory' 'kernel\.pid_max' 'vm\.min_free_kbytes'; do
+    for pattern in 'linux-xanmod' 'irqbalance' 'tmpfs' 'udev' 'governor' \
+        '/etc/docker/daemon.json' 'docker\.service\.d/override\.conf' 'iptables-legacy' 'ufw ' \
+        'update-alternatives' 'overcommit_memory' 'kernel\.pid_max' 'vm\.min_free_kbytes'; do
         if grep -Eq -- "$pattern" "$script"; then
             fail "optimize_vps_universal.sh must stay minimal and avoid: $pattern"
         fi
     done
+    grep -Fq 'INSTALL_TERMINAL=false' "$script" || fail "terminal profile must be opt-in (INSTALL_TERMINAL=false)"
+    grep -Fq 'configure_terminal' "$script" || fail "optimize_vps_universal.sh must expose the opt-in terminal step"
     grep -Fq 'nft -c -f' "$script" || fail "firewall must validate with nft -c -f"
     grep -Fq 'common_safe_write_sudoers "' "$script" || fail "sudoers must use common_safe_write_sudoers"
     grep -Fq 'common_render_docker_debian_source ' "$script" || fail "Docker source must use the shared helper"
@@ -1311,12 +1357,14 @@ test_docs_are_wired() {
     grep -q 'optimize_vps_universal.sh' "$readme" || fail "README.md must mention optimize_vps_universal.sh"
     grep -q 'README_VPS_UNIVERSAL.md' "$readme" || fail "README.md must link the universal VPN host guide"
     [ -f "$guide" ] || fail "docs/README_VPS_UNIVERSAL.md is missing"
-    for text in '--profile' 'wireguard' 'amnezia' 'xray' 'openvpn' 'ipsec' 'docker' '--allow' \
+    for text in '--profile' 'wireguard' 'xray' 'openvpn' 'ipsec' 'docker' '--allow' \
         '--docker' '--swap-size-gb' '--skip-swap' '--kernel-backports' '--qdisc' '--tproxy' \
-        '--forward-ipv6' '--journald-limit' 'nftables' 'nft -c -f' 'unattended-upgrades' 'setlocale'; do
+        '--forward-ipv6' '--journald-limit' '--terminal' 'nftables' 'nft -c -f' 'unattended-upgrades' 'setlocale'; do
         grep -q -- "$text" "$guide" || fail "docs/README_VPS_UNIVERSAL.md must document: $text"
     done
     grep -q 'optimize_vps_universal.sh' "$ROOT_DIR/docs/README.md" || fail "docs/README.md must mention the universal script"
+    grep -qi 'amnezia' "$readme" && fail "README.md must not mention the removed Amnezia profile or brand"
+    grep -qi 'amnezia' "$guide" && fail "docs/README_VPS_UNIVERSAL.md must not mention the removed Amnezia profile or brand"
     grep -q 'optimize_amnezia_host.sh' "$readme" && fail "README.md must not mention the removed Amnezia script"
     grep -q 'README_AMNEZIA_HOST.md' "$readme" && fail "README.md must not link the removed Amnezia guide"
     return 0
@@ -1344,6 +1392,7 @@ main() {
     test_ssh_hardening_failures_rollback_restart
     test_ssh_hardening_removes_legacy_amnezia_dropins
     test_product_paths_default_to_system_locations
+    test_configure_terminal_opt_in
     test_main_step_order_and_options
     test_non_root_guard_and_script_shape
     test_script_stays_minimal

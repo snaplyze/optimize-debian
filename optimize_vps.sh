@@ -11,7 +11,7 @@ export LANG=C
 ################################################################################
 
 set -e
-SCRIPT_VERSION="3.0.0"
+SCRIPT_VERSION="3.1.0"
 
 # Colors for output
 RED='\033[0;31m'
@@ -84,11 +84,13 @@ if ! declare -F common_is_supported_debian_version >/dev/null; then
 
     common_validate_username() {
         local username="${1:-}"
+
         [[ -z "$username" ]] && return 1
         [[ "$username" =~ ^[0-9]+$ ]] && return 2
         [[ "$username" =~ ^[-0-9] ]] && return 3
         [[ ! "$username" =~ ^[a-z_][a-z0-9_-]*$ ]] && return 4
         [[ ${#username} -gt 32 ]] && return 5
+
         return 0
     }
 
@@ -617,12 +619,13 @@ if ! declare -F common_temp_dir >/dev/null; then
     # sums. Returns 1 when <tool> has no pin for the architecture.
     common_pinned_download() {
         case "${1:-}:${2:-}" in
-            starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-gnu.tar.gz 3b94758850901717eb36aa1b53f8492c1322506ec6d41273bc6151e79ed8e4a1 ;;
-            starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.27.0/starship-aarch64-unknown-linux-musl.tar.gz 341f5cbf24699fa0b27ec88965ad25f862ea09e15d35a543fd6ffdff1d2aa00d ;;
+            starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136 ;;
+            starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;;
             fnm:amd64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip 7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;;
             fnm:arm64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip 4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;;
-            go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.3.linux-amd64.tar.gz 65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40 ;;
-            go:arm64) printf '%s %s\n' https://dl.google.com/go/go1.27.3.linux-arm64.tar.gz a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49 ;;
+            go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+            go:arm64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-arm64.tar.gz 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+            nerd-font-jetbrains-mono:amd64|nerd-font-jetbrains-mono:arm64) printf '%s %s\n' https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz 04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf ;;
             cuda-keyring-debian12:amd64) printf '%s %s\n' https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/cuda-keyring_1.1-1_all.deb e7f219eab6fe4819cdb5c15b98233dc3420302d9c00883219cd3d896857cf48d ;;
             cuda-keyring-debian13:amd64) printf '%s %s\n' https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb d0d4ef986a44400f9db33c600ef33a985175e7cc63d805a10e1839c7a1e78f5f ;;
             *) return 1 ;;
@@ -714,6 +717,69 @@ if ! declare -F common_temp_dir >/dev/null; then
         return "$status"
     }
 
+    # common_install_terminal_tools: optional CLI tools of the Noctalia terminal profile that are
+    # available in this Debian release (zoxide/direnv on both, eza/delta/lazygit/atuin on 13).
+    common_install_terminal_tools() {
+        local tool tools=()
+
+        for tool in zoxide direnv eza git-delta lazygit atuin duf; do
+            if common_package_available "$tool"; then
+                tools+=("$tool")
+            fi
+        done
+        if [ ${#tools[@]} -gt 0 ]; then
+            common_safe_install "${tools[@]}" || warn "Some optional terminal tools were not installed"
+        fi
+    }
+
+    # common_install_nerd_font [dir]: installs the pinned JetBrainsMono Nerd Font v3.5.1
+    # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
+    common_install_nerd_font() {
+        local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
+        local tmp_dir font font_list status=0
+
+        if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ]; then
+            return 0
+        fi
+        font_list="$(fc-list 2>/dev/null || true)"
+        if command -v fc-list >/dev/null 2>&1 && grep -Fq 'JetBrainsMono Nerd Font Mono' <<<"$font_list"; then
+            return 0
+        fi
+        common_temp_dir tmp_dir || return 1
+        if ! common_fetch_pinned nerd-font-jetbrains-mono "$tmp_dir/JetBrainsMono.tar.xz" ||
+            ! mkdir -p "$tmp_dir/fonts" ||
+            ! tar -xJf "$tmp_dir/JetBrainsMono.tar.xz" -C "$tmp_dir/fonts"; then
+            rm -rf "$tmp_dir"
+            error "Could not download and unpack the pinned JetBrainsMono Nerd Font"
+            return 1
+        fi
+        font="$(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print -quit)"
+        if [ -z "$font" ]; then
+            rm -rf "$tmp_dir"
+            error "The JetBrainsMono Nerd Font archive contains no TTF files"
+            return 1
+        fi
+        if ! install -d -m 0755 "$dest"; then
+            rm -rf "$tmp_dir"
+            error "Could not create the font directory $dest"
+            return 1
+        fi
+        while IFS= read -r -d '' font; do
+            if ! install -m 0644 "$font" "$dest/$(basename "$font")"; then
+                status=1
+                break
+            fi
+        done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
+        rm -rf "$tmp_dir"
+        if [ "$status" -ne 0 ]; then
+            error "Could not install the JetBrainsMono Nerd Font into $dest"
+            return 1
+        fi
+        if command -v fc-cache >/dev/null 2>&1; then
+            fc-cache -f >/dev/null 2>&1 || warn "fc-cache failed; reopen terminals after login"
+        fi
+    }
+
     # Signing keys of third-party APT repositories pinned in the repository: "<url> <fingerprint>"
     # of the primary key, as the vendors publish it. Returns 1 for an unknown name.
     common_apt_key_pin() {
@@ -797,6 +863,483 @@ if ! declare -F common_temp_dir >/dev/null; then
 fi
 
 if ! declare -F common_render_fish_config >/dev/null; then
+    # common_render_starship_config: Starship prompt of the Noctalia LightGray terminal profile
+    # (palette "noctalia", add_newline = false, symbols from the nerd-font-symbols preset).
+    common_render_starship_config() {
+        cat <<'STARSHIP_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+"$schema" = 'https://starship.rs/config-schema.json'
+palette = "noctalia"
+add_newline = false
+
+[aws]
+symbol = " "
+
+[azure]
+symbol = " "
+
+[battery]
+full_symbol = "󰁹 "
+charging_symbol = "󰂄 "
+discharging_symbol = "󰂃 "
+unknown_symbol = "󰂑 "
+empty_symbol = "󰂎 "
+
+[buf]
+symbol = " "
+
+[bun]
+symbol = " "
+
+[c]
+symbol = " "
+
+[cpp]
+symbol = " "
+
+[cmake]
+symbol = " "
+
+[cobol]
+symbol = " "
+
+[conda]
+symbol = " "
+
+[container]
+symbol = " "
+
+[crystal]
+symbol = " "
+
+[dart]
+symbol = " "
+
+[deno]
+symbol = " "
+
+[direnv]
+symbol = " "
+
+[directory]
+read_only = " 󰌾"
+
+[docker_context]
+symbol = " "
+
+[dotnet]
+symbol = " "
+
+[elixir]
+symbol = " "
+
+[elm]
+symbol = " "
+
+[erlang]
+symbol = " "
+
+[fennel]
+symbol = " "
+
+[fortran]
+symbol = " "
+
+[fossil_branch]
+symbol = " "
+
+[gcloud]
+symbol = "󱇶 "
+
+[gleam]
+symbol = " "
+
+[git_branch]
+symbol = " "
+
+[git_commit]
+tag_symbol = '  '
+
+[golang]
+symbol = " "
+
+[gradle]
+symbol = " "
+
+[guix_shell]
+symbol = " "
+
+[haskell]
+symbol = " "
+
+[haxe]
+symbol = " "
+
+[helm]
+symbol = " "
+
+[hg_branch]
+symbol = " "
+
+[hostname]
+ssh_symbol = " "
+
+[java]
+symbol = " "
+
+[jj_bookmark]
+symbol = " "
+
+[julia]
+symbol = " "
+
+[kotlin]
+symbol = " "
+
+[kubernetes]
+symbol = "󱃾 "
+
+[lua]
+symbol = " "
+
+[maven]
+symbol = " "
+
+[memory_usage]
+symbol = "󰍛 "
+
+[meson]
+symbol = "󰔷 "
+
+[mojo]
+symbol = "󰈸 "
+
+[nats]
+symbol = " "
+
+[netns]
+symbol = "󰛳 "
+
+[nim]
+symbol = " "
+
+[nix_shell]
+symbol = " "
+
+[nodejs]
+symbol = " "
+
+[ocaml]
+symbol = " "
+
+[odin]
+symbol = "󰟢 "
+
+[opa]
+symbol = " "
+
+[openstack]
+symbol = " "
+
+[os.symbols]
+AIX = " "
+AlmaLinux = " "
+Alpaquita = " "
+Alpine = " "
+ALTLinux = " "
+Amazon = " "
+Android = " "
+AOSC = " "
+Arch = " "
+Artix = " "
+Bazzite = " "
+Bluefin = " "
+CachyOS = " "
+CentOS = " "
+Debian = " "
+DragonFly = " "
+Elementary = " "
+Emscripten = " "
+EndeavourOS = " "
+Fedora = " "
+FreeBSD = " "
+Garuda = " "
+Gentoo = " "
+HardenedBSD = "󰞌 "
+Hurd = " "
+Illumos = " "
+InstantOS = " "
+Ios = "󰀷 "
+Kali = " "
+KDENeon = " "
+Linux = " "
+Mabox = " "
+Macos = " "
+Manjaro = " "
+Mariner = " "
+MidnightBSD = " "
+Mint = " "
+NetBSD = " "
+NixOS = " "
+Nobara = " "
+OpenBSD = " "
+OpenCloudOS = " "
+openEuler = " "
+openSUSE = " "
+OracleLinux = "󰺡 "
+PikaOS = " "
+Pop = " "
+Raspbian = " "
+Redhat = "󱄛 "
+RedHatEnterprise = "󱄛 "
+Redox = "󰀘 "
+RockyLinux = " "
+Solus = " "
+SUSE = " "
+Ubuntu = " "
+Ultramarine = " "
+Unknown = " "
+Uos = " "
+Void = " "
+Windows = "󰍲 "
+Zorin = " "
+
+[package]
+symbol = "󰏗 "
+
+[perl]
+symbol = " "
+
+[php]
+symbol = " "
+
+[pijul_channel]
+symbol = " "
+
+[pixi]
+symbol = "󰏗 "
+
+[pulumi]
+symbol = " "
+
+[purescript]
+symbol = " "
+
+[python]
+symbol = " "
+
+[raku]
+symbol = "󱖊 "
+
+[red]
+symbol = "󱍼 "
+
+[rlang]
+symbol = "󰟔 "
+
+[ruby]
+symbol = " "
+
+[rust]
+symbol = "󱘗 "
+
+[scala]
+symbol = " "
+
+[shlvl]
+symbol = "󰹍 "
+
+[singularity]
+symbol = " "
+
+[solidity]
+symbol = " "
+
+[spack]
+symbol = " "
+
+[status]
+symbol = " "
+
+[sudo]
+symbol = " "
+
+[swift]
+symbol = " "
+
+[terraform]
+symbol = " "
+
+[vlang]
+symbol = " "
+
+[typst]
+symbol = " "
+
+[vagrant]
+symbol = " "
+
+[xmake]
+symbol = " "
+
+[zig]
+symbol = " "
+
+# >>> NOCTALIA STARSHIP PALETTE >>>
+# Noctalia Starship Palette
+# Generated by Noctalia - do not edit manually
+
+[palettes.noctalia]
+# Standard colors
+blue      = "#9ab4de"
+red       = "#e49b93"
+green     = "#aed0a2"
+yellow    = "#d9c39a"
+cyan      = "#a6d7e0"
+magenta   = "#c2aed8"
+white     = "#d8dde1"
+black     = "#202428"
+
+# Extended palette (Catppuccin-compatible names)
+rosewater = "#e6d5b2"
+flamingo  = "#eab5ad"
+pink      = "#d8c7e7"
+mauve     = "#c2aed8"
+maroon    = "#eab5ad"
+peach     = "#e6d5b2"
+teal      = "#a6d7e0"
+sky       = "#bce1e7"
+sapphire  = "#b4c7ea"
+lavender  = "#d8c7e7"
+
+# Text shades
+text      = "#e6e8ea"
+subtext1  = "#d8dde1"
+subtext0  = "#767f87"
+
+# Surface shades
+overlay2  = "#767f87"
+overlay1  = "#767f87"
+overlay0  = "#202428"
+surface2  = "#202428"
+surface1  = "#202428"
+surface0  = "#101214"
+base      = "#101214"
+mantle    = "#101214"
+crust     = "#101214"
+# <<< NOCTALIA STARSHIP PALETTE <<<
+STARSHIP_EOF
+    }
+
+    # common_render_kitty_config: kitty.conf of the Noctalia LightGray terminal profile.
+    common_render_kitty_config() {
+        cat <<'KITTY_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+include themes/noctalia.conf
+
+shell /usr/bin/fish
+
+background_opacity 1.0
+
+font_family JetBrainsMono Nerd Font Mono
+
+# Layout, ergonomics and 144 Hz rendering (LightGray square aesthetic).
+window_padding_width 8
+enable_audio_bell no
+scrollback_lines 20000
+confirm_os_window_close 0
+url_style straight
+cursor_trail 1
+repaint_delay 6
+sync_to_monitor yes
+
+tab_bar_edge bottom
+tab_bar_style separator
+tab_separator " │ "
+KITTY_EOF
+    }
+
+    # common_render_kitty_theme: Noctalia LightGray kitty color theme.
+    common_render_kitty_theme() {
+        cat <<'KITTY_THEME_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+color0 #202428
+color1 #e49b93
+color2 #aed0a2
+color3 #d9c39a
+color4 #9ab4de
+color5 #c2aed8
+color6 #a6d7e0
+color7 #d8dde1
+color8 #767f87
+color9 #eab5ad
+color10 #c4e0ba
+color11 #e6d5b2
+color12 #b4c7ea
+color13 #d8c7e7
+color14 #bce1e7
+color15 #ffffff
+
+cursor                #c9ced3
+cursor_text_color     #121416
+background            #101214
+foreground            #e6e8ea
+selection_foreground  #121416
+selection_background  #c9ced3
+active_border_color   #c9ced3
+inactive_border_color #1a1d20
+url_color             #c9ced3
+
+active_tab_foreground   #121416
+active_tab_background   #c9ced3
+inactive_tab_foreground #aeb4ba
+inactive_tab_background #1a1d20
+cursor_trail_color      #aeb4ba
+KITTY_THEME_EOF
+    }
+
+    # common_render_fontconfig: fontconfig aliases of the Noctalia LightGray terminal profile.
+    common_render_fontconfig() {
+        cat <<'FONTCONFIG_EOF'
+<?xml version="1.0"?>
+<!-- optimize-debian terminal profile (Noctalia LightGray) -->
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <!-- Unified typography: Adwaita Sans for UI, JetBrains Mono for monospace, Noto Color Emoji fallback. -->
+  <alias>
+    <family>sans-serif</family>
+    <prefer>
+      <family>Adwaita Sans</family>
+      <family>Noto Sans</family>
+      <family>Noto Color Emoji</family>
+    </prefer>
+  </alias>
+  <alias>
+    <family>monospace</family>
+    <prefer>
+      <family>JetBrains Mono</family>
+      <family>Noto Sans Mono</family>
+      <family>Noto Color Emoji</family>
+    </prefer>
+  </alias>
+</fontconfig>
+FONTCONFIG_EOF
+    }
+
+    # common_render_atuin_config: local-only history settings of the Noctalia terminal profile.
+    common_render_atuin_config() {
+        cat <<'ATUIN_EOF'
+# optimize-debian terminal profile (Noctalia LightGray)
+# Local-only SQLite shell history (no cloud sync).
+auto_sync = false
+update_check = false
+style = "compact"
+inline_height = 16
+enter_accept = true
+filter_mode_shell_up_key_binding = "directory"
+ATUIN_EOF
+    }
+
     # common_render_fish_config <vps|mini|wsl2>: ~/.config/fish/config.fish of a profile.
     common_render_fish_config() {
         local profile="${1:-}"
@@ -990,10 +1533,29 @@ FISH_EOF
         fi
         cat <<'FISH_EOF'
 
-# Interactive starship prompt
+# Interactive visual profile (Noctalia LightGray)
 if status is-interactive
     if command -v starship >/dev/null 2>&1
         starship init fish | source
+    end
+    if command -v fzf >/dev/null 2>&1
+        fzf --fish 2>/dev/null | source
+    end
+    if command -v zoxide >/dev/null 2>&1
+        zoxide init fish | source
+    end
+    if command -v atuin >/dev/null 2>&1
+        atuin init fish --disable-up-arrow | source
+    end
+    if command -v direnv >/dev/null 2>&1
+        direnv hook fish | source
+    end
+    if command -v eza >/dev/null 2>&1
+        abbr -a -- ll 'eza -la --icons --git'
+        abbr -a -- lt 'eza --tree --level=2 --icons'
+    end
+    if command -v lazygit >/dev/null 2>&1
+        abbr -a -- lg lazygit
     end
 end
 FISH_EOF
@@ -1301,10 +1863,99 @@ BASHRC
         fi
     }
 
-    # common_setup_fish <user> <home> <profile>: Starship's nerd-font-symbols preset and the
-    # profile's config.fish in <home>/.config, owned by <user>. ~/.bashrc, which starts Fish for
-    # interactive sessions, is written by common_setup_bashrc. Returns 1 without touching anything
-    # when <home> is missing: root does not create a user's home here.
+    # common_ensure_user_dir <user> <dir>: creates <dir> when missing and gives it to <user>.
+    common_ensure_user_dir() {
+        local user="${1:-}" dir="${2:-}"
+
+        [ -n "$user" ] && [ -n "$dir" ] || return 1
+        if [ ! -d "$dir" ]; then
+            install -d -m 0755 "$dir" || return 1
+            if [ "$user" != root ]; then
+                chown "$user:" "$dir" 2>/dev/null || true
+            fi
+        fi
+    }
+
+    # common_write_user_config <user> <file> <content> <owned-marker>: writes <content> atomically
+    # as <user>, skipping an identical file. An existing foreign file is copied first to a new
+    # <file>.backup.<time>.<suffix> with the original owner and mode; a symlink is replaced, not followed.
+    common_write_user_config() {
+        local user="${1:-}" target="${2:-}" content="${3:-}" marker="${4:-}"
+        local dir base tmp head_lines="" backup_tmp=""
+
+        [ -n "$user" ] && [ -n "$target" ] || return 1
+        dir="$(dirname "$target")"
+        base="$(basename "$target")"
+        common_ensure_user_dir "$user" "$dir" || return 1
+        tmp="$(mktemp "$dir/.$base.XXXXXX")" || return 1
+        if ! printf '%s\n' "$content" >"$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        chmod 0644 "$tmp" 2>/dev/null || true
+        if [ "$user" != root ]; then
+            chown "$user:" "$tmp" 2>/dev/null || true
+        fi
+        if [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$tmp" "$target"; then
+            rm -f "$tmp"
+            return 0
+        fi
+        if [ -f "$target" ] && [ ! -L "$target" ]; then
+            head_lines="$(head -n 3 "$target" 2>/dev/null || true)"
+            if [ -z "$marker" ] || ! grep -Eq -- "$marker" <<<"$head_lines"; then
+                if ! backup_tmp="$(mktemp "$target.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")"; then
+                    rm -f "$tmp"
+                    warn "Could not back up the existing $base of $user; it is left as it is"
+                    return 1
+                fi
+                if ! cat "$target" >"$backup_tmp"; then
+                    rm -f "$backup_tmp" "$tmp"
+                    warn "Could not back up the existing $base of $user; it is left as it is"
+                    return 1
+                fi
+                chown --reference="$target" "$backup_tmp" 2>/dev/null || true
+                chmod --reference="$target" "$backup_tmp" 2>/dev/null || true
+                log "Backed up existing $base for $user to $backup_tmp"
+            fi
+        fi
+        if ! mv -fT "$tmp" "$target"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    }
+
+    # common_setup_terminal_profile <user> <home>: writes the Noctalia LightGray terminal profile
+    # files (Starship, kitty config and theme, fontconfig, atuin) into <home>/.config.
+    common_setup_terminal_profile() {
+        local user="${1:-}" home="${2:-}"
+        local starship kitty theme fonts atuin
+
+        if [ -z "$home" ] || [ ! -d "$home" ]; then
+            warn "Home directory ${home:-(none)} of $user is missing; its terminal profile is skipped"
+            return 1
+        fi
+        starship="$(common_render_starship_config)" || return 1
+        kitty="$(common_render_kitty_config)" || return 1
+        theme="$(common_render_kitty_theme)" || return 1
+        fonts="$(common_render_fontconfig)" || return 1
+        atuin="$(common_render_atuin_config)" || return 1
+
+        common_ensure_user_dir "$user" "$home/.config" || return 1
+        common_write_user_config "$user" "$home/.config/starship.toml" "$starship" '^# optimize-debian terminal profile' || return 1
+        common_ensure_user_dir "$user" "$home/.config/kitty" || return 1
+        common_ensure_user_dir "$user" "$home/.config/kitty/themes" || return 1
+        common_write_user_config "$user" "$home/.config/kitty/kitty.conf" "$kitty" '^# optimize-debian terminal profile' || return 1
+        common_write_user_config "$user" "$home/.config/kitty/themes/noctalia.conf" "$theme" '^# optimize-debian terminal profile' || return 1
+        common_ensure_user_dir "$user" "$home/.config/fontconfig" || return 1
+        common_write_user_config "$user" "$home/.config/fontconfig/fonts.conf" "$fonts" 'optimize-debian terminal profile' || return 1
+        common_ensure_user_dir "$user" "$home/.config/atuin" || return 1
+        common_write_user_config "$user" "$home/.config/atuin/config.toml" "$atuin" '^# optimize-debian terminal profile' || return 1
+    }
+
+    # common_setup_fish <user> <home> <profile>: Fish config of the Noctalia LightGray terminal
+    # profile in <home>/.config, owned by <user>, plus the shared terminal profile files. ~/.bashrc,
+    # which starts Fish for interactive sessions, is written by common_setup_bashrc. Returns 1
+    # without touching anything when <home> is missing: root does not create a user's home here.
     common_setup_fish() {
         local user="${1:-}" home="${2:-}" profile="${3:-}"
         local config
@@ -1314,14 +1965,11 @@ BASHRC
             return 1
         fi
         config="$(common_render_fish_config "$profile")" || return 1
-        install -d -m 0755 "$home/.config/fish" || return 1
-        if command -v starship >/dev/null 2>&1; then
-            starship preset nerd-font-symbols > "$home/.config/starship.toml" 2>/dev/null || true
-            chmod 644 "$home/.config/starship.toml" 2>/dev/null || true
-        fi
-        printf '%s\n' "$config" > "$home/.config/fish/config.fish" || return 1
-        chmod 644 "$home/.config/fish/config.fish"
-        chown -R "$user:" "$home/.config" 2>/dev/null || true
+
+        common_ensure_user_dir "$user" "$home/.config" || return 1
+        common_ensure_user_dir "$user" "$home/.config/fish" || return 1
+        common_write_user_config "$user" "$home/.config/fish/config.fish" "$config" '^# ~/.config/fish/config\.fish' || return 1
+        common_setup_terminal_profile "$user" "$home" || return 1
     }
 
     # common_setup_bashrc <user> <home> <profile>: the profile's ~/.bashrc, owned by <user>. A .bashrc
@@ -1892,7 +2540,7 @@ configure_ssh_hardening() {
     local legacy_dropin=""
     local mismatches line
 
-    cp "$SSHD_CONFIG_FILE" "$SSHD_CONFIG_FILE.backup.$(date +%F)" 2>/dev/null || true
+    cp "$SSHD_CONFIG_FILE" "$SSHD_CONFIG_FILE.backup.$(date +%F-%H%M%S)" 2>/dev/null || true
 
     # Keep the drop-in of an earlier run so a rejected config does not take it away.
     if [ -e "$SSH_HARDENING_FILE" ]; then
@@ -2064,7 +2712,6 @@ case "${1:-}" in
         exit 2
         ;;
 esac
-
 
 # Check if running as root
 if [[ $EUID -ne 0 ]]; then
@@ -2396,14 +3043,17 @@ echo ""
 section "${SYMBOL_ROCKET} Fish + Starship Installation"
 
 echo ""
-info "Installing Fish shell and Starship prompt (nerd-font-symbols preset)..."
+info "Installing Fish shell and Starship prompt (Noctalia LightGray profile)..."
 echo ""
 
-# Install Fish and dependencies with availability check
-common_safe_install fish git curl
+# Install Fish, fonts and dependencies with availability check
+common_safe_install fish git curl fontconfig fonts-jetbrains-mono xz-utils || \
+    warn "Fish shell prerequisites were not fully installed"
 
 # Starship: the Debian package (Debian 13) or the pinned release checked by its SHA-256
 common_install_starship || warn "Starship could not be installed"
+common_install_nerd_font || warn "JetBrainsMono Nerd Font could not be installed"
+common_install_terminal_tools
 
 if command -v starship >/dev/null 2>&1; then
     log "Starship prompt installed"
@@ -2418,7 +3068,7 @@ setup_fish_for_user() {
 
     log "Setting up Fish + Starship for user: $username"
     if common_setup_fish "$username" "$user_home" vps; then
-        log "Fish + Starship (nerd-font-symbols) configured for $username"
+        log "Fish + Starship (Noctalia LightGray) configured for $username"
     else
         warn "Fish configuration failed for $username"
     fi
@@ -2438,7 +3088,7 @@ setup_fish_for_user "$NEW_USER"
 
 echo ""
 info "Fish + Starship configured successfully!"
-log "Features: Starship prompt (nerd-font-symbols), autosuggestions, syntax highlighting, Git & Docker integration"
+log "Features: Starship prompt (Noctalia LightGray), autosuggestions, syntax highlighting, Git & Docker integration"
 echo ""
 
 ################################################################################
@@ -2844,7 +3494,6 @@ else
     BACKPORTS_KERNEL_INSTALLED=false
 fi
 
-
 ################################################################################
 # 8. Docker and Docker Compose Installation
 ################################################################################
@@ -2983,7 +3632,7 @@ SYSCTLCONF
 fi
 
 # Backup original sysctl.conf
-cp /etc/sysctl.conf "/etc/sysctl.conf.backup.$(date +%F)" 2>/dev/null || true
+cp /etc/sysctl.conf "/etc/sysctl.conf.backup.$(date +%F-%H%M%S)" 2>/dev/null || true
 
 # Calculate adaptive buffer sizes based on RAM (optimized for channels up to 10 Gbps)
 TOTAL_RAM_MB=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}' || echo "2048")
@@ -3140,8 +3789,6 @@ kernel.panic_on_oops = 1
 # Process limits (moderate for low RAM)
 kernel.pid_max = 65536
 kernel.threads-max = 65536
-
-
 
 EOF
 
@@ -3573,7 +4220,7 @@ echo ""
 echo "Disk Usage:"
 df -h / | tail -1
 echo ""
-PUBLIC_IP=$(curl -s --max-time 5 ifconfig.me 2>/dev/null || curl -s --max-time 5 icanhazip.com 2>/dev/null || echo "Unable to detect")
+PUBLIC_IP=$(curl -fsS --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 10 https://ifconfig.me 2>/dev/null || curl -fsS --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 10 https://icanhazip.com 2>/dev/null || echo "Unable to detect")
 echo "Public IP: $PUBLIC_IP"
 echo ""
 echo "Active Firewall Rules:"
@@ -3610,7 +4257,7 @@ else
     SUMMARY_TZ="Unknown"
 fi
 info "Timezone: $SUMMARY_TZ"
-info "Fish + Starship (nerd-font-symbols) configured for root and $NEW_USER"
+info "Fish + Starship (Noctalia LightGray) configured for root and $NEW_USER"
 info "Starship prompt with Nerd Font symbols preset"
 info "Autosuggestions and syntax highlighting built-in via Fish"
 if $USER_WAS_CREATED; then

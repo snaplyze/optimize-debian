@@ -36,6 +36,14 @@ jobs:
         run: |
           echo "::error::Checks run only for the owner's pushes and the owner's pull requests from this repository. The owner checks a contribution by pushing it to a branch here."
           exit 1
+      - name: Runner preflight
+        # The tests skip root-only checks under root, so CI must stay non-root to keep them required.
+        run: |
+          set -euo pipefail
+          if [ "$(id -u)" -eq 0 ]; then
+            echo "::error::CI checks must run as a non-root user"
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, resolved 2026-10-20
         with:
           persist-credentials: false

@@ -2,11 +2,11 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-`optimize_mini_pc.sh` превращает чистый Debian 12 или 13 на мини-ПК с Intel Celeron N5095 (Jasper Lake) в домашний или медиасервер: ядро Debian Backports на Debian 12, драйверы Intel QuickSync, планировщики ввода-вывода для NVMe и SATA SSD, Docker, Samba для локальной сети, Fish + Starship, Go и Node.js. Руководство для администратора, который запускает скрипт от root на целевой машине.
+`optimize_mini_pc.sh` превращает чистый Debian 12 или 13 на мини-ПК с Intel Celeron N5095 (Jasper Lake) в домашний или медиасервер: ядро Debian Backports на Debian 12, драйверы Intel QuickSync, планировщики ввода-вывода для NVMe и SATA SSD, Docker, Samba для локальной сети, терминал Noctalia LightGray (Fish + Starship, JetBrainsMono Nerd Font, конфиги kitty/fontconfig/atuin), Go и Node.js. Руководство для администратора, который запускает скрипт от root на целевой машине.
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_mini_pc.sh` | 2.0.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск всего репозитория — тег вида `v2026.10.21` ([Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm), 13 (trixie); на другой версии завершается с кодом 1 | root (`EUID` 0); иначе код 1 | `/var/log/minipc_optimization.log` — строки состояния скрипта и вывод `apt`; еженедельная очистка пишет в `/var/log/minipc-cleanup.log` |
+| `optimize_mini_pc.sh` | 2.1.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск всего репозитория — тег вида `v2026.10.21` ([Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm), 13 (trixie); на другой версии завершается с кодом 1 | root (`EUID` 0); иначе код 1 | `/var/log/minipc_optimization.log` — строки состояния скрипта и вывод `apt`; еженедельная очистка пишет в `/var/log/minipc-cleanup.log` |
 
 > [!WARNING]
 > Скрипт меняет систему: пакеты и ядро, пользователей и `/etc/sudoers.d/`, SSH (`/etc/ssh/sshd_config.d/`), UFW и Fail2Ban, sysctl, swap и `/etc/fstab`, udev, Samba, Docker. Запускайте его только от root на целевом мини-ПК с Debian 12 или 13, не на рабочей станции. Без root ничего не меняет только `--help`.
@@ -30,7 +30,7 @@
 - Аппаратное транскодирование через Intel QuickSync: `intel-media-va-driver-non-free`, `vainfo`, `intel_gpu_top`, пользователь в группах `render` и `video`.
 - Один sudo-пользователь с входом по SSH-ключу, UFW с открытыми 22, 80 и 443, Fail2Ban с `backend = systemd`.
 - Общая папка Samba на диске `/mnt/ssd` только для локальной подсети, только NTLMv2 и SMB2+.
-- Docker CE из репозитория Docker, Fish + Starship (пресет `nerd-font-symbols`), Go и Node.js LTS через fnm.
+- Docker CE из репозитория Docker, терминал Noctalia LightGray (Fish + Starship с палитрой `noctalia`, JetBrainsMono Nerd Font 3.5.1, конфиги kitty/fontconfig/atuin), Go и Node.js LTS через fnm.
 
 Особенности оборудования, которые учитывает скрипт:
 
@@ -44,8 +44,8 @@
 
 - Debian 12 (bookworm) или Debian 13 (trixie), `ID=debian` в `/etc/os-release`. Debian 11 сначала обновите через [`upgrade-to-debian13.sh`](README_UPGRADE.md). Рекомендуется образ netinst без графического окружения.
 - Запуск от root в интерактивном терминале: скрипт спрашивает состав шагов, имя пользователя, пароль, SSH-ключ, локаль, часовой пояс и подсеть для Samba. Без терминала `gum` не ставится, вопросы задаются обычным `read`, а подсеть для Samba не запрашивается.
-- Доступ в интернет к `deb.debian.org`, `download.docker.com`, `github.com` (gum, Starship на Debian 12, fnm), `dl.google.com` (Go) и `nodejs.org` (Node.js через fnm).
-- Архитектура amd64 или arm64: закрепленные загрузки Starship, fnm и Go есть только для них (`dpkg --print-architecture`); для `gum` — x86_64, arm64 и armv7. Ядро из Backports ставится как `linux-image-<arch>`.
+- Доступ в интернет к `deb.debian.org`, `download.docker.com`, `github.com` (gum, Starship на Debian 12, Nerd Font, fnm), `dl.google.com` (Go) и `nodejs.org` (Node.js через fnm).
+- Архитектура amd64 или arm64: закрепленные загрузки Starship, fnm, Go и JetBrainsMono Nerd Font есть только для них (`dpkg --print-architecture`); для `gum` — x86_64, arm64 и armv7. Ядро из Backports ставится как `linux-image-<arch>`.
 - Для Samba: диск уже смонтирован в `/mnt/ssd`; иначе шаг Samba пропускается с предупреждением.
 - Для SSH-закалки: публичный ключ в формате одной строки `authorized_keys` (`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-nistp256|384|521`, `sk-ssh-ed25519@openssh.com`, `sk-ecdsa-sha2-nistp256@openssh.com`), сгенерированный, например, `ssh-keygen -t ed25519` на рабочей машине.
 
@@ -132,9 +132,9 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 4. **Kernel & Hardware** (`INSTALL_KERNEL`). Удаляет `xanmod-release.list` и ключ XanMod прежних версий. Debian 12: пишет `/etc/apt/sources.list.d/debian-backports.sources` (`bookworm-backports`, компоненты `main contrib non-free non-free-firmware`, ключ `debian-archive-keyring.gpg`) и ставит `linux-image-<arch>` и `linux-headers-<arch>` с `-t bookworm-backports`; успех засчитывается, только если установленная версия действительно из Backports, иначе предупреждение и текущее ядро остается. Debian 13: те же пакеты из основного репозитория. Ставит `linux-cpupower`, выбирает governor `schedutil` → `powersave` → `ondemand` → `performance` по списку `cpupower frequency-info -g`, применяет сразу и через `cpupower-config.service`.
    **Intel GPU** (`INSTALL_INTEL_GPU`): пакеты из таблицы выше, группы `render` и `video` (`groupadd -f`), `usermod -aG video,render <user>` для не-root.
 5. **Storage Optimization** (`OPTIMIZE_SSD`). `fstrim.timer` включается и запускается; пишется `/etc/udev/rules.d/60-ioschedulers.conf`, затем `udevadm control --reload` и `udevadm trigger`.
-6. **Fish & Starship** (`INSTALL_FISH`). Ставит `fish curl git`; Starship — пакет Debian, если он есть (Debian 13), иначе закрепленный релиз 1.27.0 с проверкой SHA-256 в `/usr/local/bin/starship`. Для root и пользователя: `~/.config/starship.toml` (`starship preset nerd-font-symbols`) и `~/.config/fish/config.fish` профиля `mini`: без приветствия, пути Go, хук `fnm env --use-on-cd --shell fish`, алиасы, в том числе `gpuinfo` (`vainfo 2>/dev/null || intel_gpu_top`) и `temp` (`sensors`). Если `fish` после установки не найден — код 1.
+6. **Fish & Starship** (`INSTALL_FISH`). Ставит `fish curl git fontconfig fonts-jetbrains-mono xz-utils`; Starship — пакет Debian, если он есть (Debian 13), иначе закрепленный релиз 1.28.0 с проверкой SHA-256 в `/usr/local/bin/starship`; JetBrainsMono Nerd Font 3.5.1 ставится из закрепленного архива в `/usr/local/share/fonts/JetBrainsMonoNerd` с `fc-cache`, доступные утилиты `zoxide`, `direnv`, `duf` (на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`) — через APT. Для root и пользователя общий терминальный профиль Noctalia LightGray: `~/.config/starship.toml` (статический конфиг с `palette = "noctalia"`, `add_newline = false`), `~/.config/fish/config.fish` профиля `mini` (без приветствия, пути Go, хук `fnm env --use-on-cd --shell fish`, алиасы, в том числе `gpuinfo` (`vainfo 2>/dev/null || intel_gpu_top`) и `temp` (`sensors`), интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv` и сокращения Noctalia), `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf` и `~/.config/atuin/config.toml`. Чужие файлы сохраняются в `*.backup.<время>.<суффикс>`, одинаковые не переписываются. Если `fish` после установки не найден — код 1.
 7. **Bash Modernization** (всегда). Ставит `bash-completion`, пишет `~/.bashrc` профиля `mini` для root и пользователя: интерактивная сессия без `SSH_ORIGINAL_COMMAND` делает `exec fish`, остальное (cron, `scp`, `rsync`, `ssh host cmd`) остается в Bash; история 50 000 строк, `starship init bash`, пути Go и fnm. Чужой `.bashrc` (без заголовка профиля) сначала копируется в `.bashrc.backup.<ГГГГММДД_ЧЧММСС>.<суффикс>`; `/etc/passwd` не меняется, оболочкой входа остается `/bin/bash`.
-8. **Go** (`INSTALL_GO`). Закрепленный релиз Go 1.27.3 с проверкой SHA-256 распаковывается рядом с `/usr/local/go` и подменяет его переименованием; при неудаче прежний каталог возвращается. `/etc/profile.d/golang.sh`; строки `GOROOT` добавляются в `.bashrc`, если их нет. Ошибка — код 1.
+8. **Go** (`INSTALL_GO`). Закрепленный релиз Go 1.27.5 с проверкой SHA-256 распаковывается рядом с `/usr/local/go` и подменяет его переименованием; при неудаче прежний каталог возвращается. `/etc/profile.d/golang.sh`; строки `GOROOT` добавляются в `.bashrc`, если их нет. Ошибка — код 1.
    **Node.js** (`INSTALL_NODE`). Нужны `curl` и `unzip` (ставятся при отсутствии). Закрепленный fnm 1.39.0 с проверкой SHA-256 ставится в `~/.local/share/fnm/fnm` для root и пользователя (`su - <user>`), затем `fnm install --lts --use`, `fnm default`, `corepack enable`. Сам Node.js LTS не закреплен: fnm скачивает текущий с nodejs.org. Рассчитано на чистую ОС, старые NVM-настройки не мигрируются. Ошибка — предупреждение, скрипт продолжается.
 9. **Docker** (`INSTALL_DOCKER`). Удаляет `docker.io docker-doc docker-compose podman-docker containerd runc`; ключ репозитория в `/etc/apt/keyrings/docker.gpg` принимается только с отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` (иначе код 1); `/etc/apt/sources.list.d/docker.sources` (deb822, `Suites: <кодовое имя>`, `Architectures: $(dpkg --print-architecture)`); пакеты `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`; без бинарника `docker` — код 1. `/etc/docker/daemon.json` (`json-file` 10m x 3, `overlay2`, BuildKit), drop-in `docker.service.d/override.conf` (`dockerd -H unix:///var/run/docker.sock`), `systemctl enable --now`, пользователь в группу `docker`.
 10. **Performance Tuning** (`PERFORMANCE_TUNING`). Swap-файл `/swapfile`: 4 ГБ при RAM от 12 ГБ, иначе около половины RAM в целых ГБ. Активный `/swapfile` нужного размера сохраняется (права `600`, строка в `fstab` приводится к одной); другого размера — `swapoff`, пересоздание (если `swapoff` не удался, текущий swap остается); если другого swap (разделов) уже не меньше цели — файл не создается. Создание: `fallocate`, при ошибке `dd`; `mkswap`, `swapon`, строка `/swapfile none swap sw 0 0`. Далее `/etc/sysctl.conf` (создается, если нет), `/etc/sysctl.d/99-minipc.conf`, `/etc/modprobe.d/blacklist-minipc.conf`, `sysctl -e -p` (неподдерживаемые ключи пропускаются), `/etc/security/limits.d/99-minipc.conf`, `journald.conf.d/00-size.conf` (`SystemMaxUse=500M`, перезапуск journald), tmpfs для `/tmp` (1G) и `/var/tmp` (512M, `noexec`) в `/etc/fstab`, если строки `tmpfs /tmp` еще нет.
@@ -159,7 +159,7 @@ flowchart TD
     E -- "ок" --> F["Enter: проверьте вход<br>во втором терминале"]
 ```
 
-- Прежний `00-optimize-hardening.conf` копируется во временный файл и возвращается при откате; `99-hardening.conf` удаляется, только если это файл прежней версии скрипта (ровно четыре строки `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowUsers ...` или заголовок VPS/Amnezia); файл администратора с тем же именем остается.
+- Прежний `00-optimize-hardening.conf` копируется во временный файл и возвращается при откате; `99-hardening.conf` удаляется, только если это файл прежней версии скрипта (ровно четыре строки `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowUsers ...` или заголовок VPS или прежнего универсального профиля); файл администратора с тем же именем остается.
 - Сверка действующих значений — `common_sshd_effective_mismatches` поверх `sshd -T`; при расхождении скрипт печатает `keyword: expected ..., effective ...` и подсказку, что значения задает drop-in, читаемый раньше, или строка выше `Include` в `/etc/ssh/sshd_config`.
 - Если проверка, сверка или перезапуск не прошли, drop-in откатывается, выводится ошибка, вход по паролю и для root остаются как были, скрипт продолжает работу.
 - Во втором терминале до нажатия Enter: `ssh <user>@<ip>` по ключу должен пройти, `ssh root@<ip>` и вход по паролю — нет; `sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|allowusers)'`.
@@ -217,10 +217,11 @@ flowchart TD
 | `/etc/systemd/system/cpupower-config.service` | `cpupower frequency-set -g <governor>` при загрузке | `systemctl disable --now cpupower-config.service`, удалить файл, `systemctl daemon-reload` |
 | группы `render`, `video`, `docker`, `sudo` | Членство пользователя | `gpasswd -d <user> <группа>` |
 | `/etc/udev/rules.d/60-ioschedulers.conf` | Планировщики и очереди | Удалить файл, `udevadm control --reload`, `udevadm trigger`; `fstrim.timer`: `systemctl disable --now fstrim.timer` |
-| `/usr/local/bin/starship` (Debian 12) | Starship 1.27.0 | Удалить файл; на Debian 13 — `apt-get remove starship` |
-| `~/.config/starship.toml`, `~/.config/fish/config.fish` (root и пользователь) | Пресет и конфигурация Fish профиля `mini` | Удалить файлы |
+| `/usr/local/bin/starship` (Debian 12) | Starship 1.28.0 | Удалить файл; на Debian 13 — `apt-get remove starship` |
+| `/usr/local/share/fonts/JetBrainsMonoNerd`, пакет `fonts-jetbrains-mono` | JetBrainsMono Nerd Font 3.5.1 и JetBrains Mono | `rm -rf` каталога, `apt-get purge fonts-jetbrains-mono`, `fc-cache -f` |
+| `~/.config/starship.toml`, `~/.config/fish/config.fish`, `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml` (root и пользователь) | Терминальный профиль Noctalia LightGray и конфигурация Fish профиля `mini`; чужие файлы сохранены в `*.backup.<время>.<суффикс>` | Удалить файлы |
 | `~/.bashrc` (root и пользователь) | Профиль `mini`; чужой файл сохранен в `.bashrc.backup.<ГГГГММДД_ЧЧММСС>.<суффикс>` | Вернуть копию на место |
-| `/usr/local/go`, `/etc/profile.d/golang.sh`, строки `GOROOT` в `.bashrc` | Go 1.27.3 | `rm -r /usr/local/go`, удалить `golang.sh` и строки |
+| `/usr/local/go`, `/etc/profile.d/golang.sh`, строки `GOROOT` в `.bashrc` | Go 1.27.5 | `rm -r /usr/local/go`, удалить `golang.sh` и строки |
 | `~/.local/share/fnm`, `~/.local/state/fnm-runtime`, `~/.npm`, блок `FNM_PATH` в `.bashrc` | fnm 1.39.0 и Node.js LTS | Удалить каталоги и блок |
 | `/etc/apt/keyrings/docker.gpg`, `/etc/apt/sources.list.d/docker.sources` | Ключ с проверенным отпечатком и репозиторий Docker | Удалить файлы, `apt-get purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin` |
 | `/etc/docker/daemon.json`, `/etc/systemd/system/docker.service.d/override.conf` | Логи 10m x 3, `overlay2`, BuildKit; сокет `unix:///var/run/docker.sock` | Удалить файлы, `systemctl daemon-reload`, `systemctl restart docker` |
@@ -253,6 +254,7 @@ sudo ufw status verbose && sudo fail2ban-client status sshd
 sudo sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|allowusers)'
 docker run --rm hello-world
 fish --version && starship --version && go version && node --version
+fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 minipc-monitor.sh
 ```
 
@@ -280,7 +282,7 @@ Samba: `testparm -sv 2>/dev/null | grep -E '^\s*(server min protocol|ntlm auth) 
 
 - Существующий пользователь не пересоздается: добавляется в `sudo`, смена пароля по желанию; ключ в `authorized_keys` не дублируется; sudoers и SSH drop-in перезаписываются тем же содержимым.
 - `/swapfile` нужного размера сохраняется; tmpfs-строки в `fstab` и секция Samba не добавляются второй раз; `smb.conf.bak` не перезаписывается; права на `/mnt/ssd` повторно не ставятся.
-- `.bashrc`, `config.fish`, `starship.toml`, sysctl, udev, limits, `daemon.json`, утилиты перезаписываются; свой `.bashrc` профиля копии не получает, чужой — получает.
+- sysctl, udev, limits, `daemon.json`, утилиты переписываются тем же содержимым; свой `.bashrc` профиля копии не получает, чужой — получает; конфиги терминала (Fish, Starship, kitty, fontconfig, atuin) переписываются только при отличии, чужие файлы получают копию `*.backup.<время>.<суффикс>`.
 - `jail.local` с другим содержимым сохраняется в `.bak[.N]`; с тем же — копия не создается.
 - Go и fnm ставятся заново из закрепленных релизов; Node.js LTS скачивается снова.
 - Правило UFW `allow Samba` без источника удаляется при каждом запуске шага Samba.

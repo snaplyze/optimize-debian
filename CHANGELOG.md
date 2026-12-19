@@ -5,15 +5,22 @@
 ## [Не выпущено]
 
 ### Добавлено
-- `optimize_vps_universal.sh` (1.0.0) — универсальный VPN-хост Debian 12/13 вместо Amnezia-профиля: оператор и ключи SSH, закалка SSH с `sshd -t`/`sshd -T` и откатом, локали, синхронизация времени, `unattended-upgrades` только для безопасности, Fail2Ban с `backend = systemd`, адаптивный sysctl по RAM (BBR, `fq`/`fq_codel`, буферы 16–32 МиБ, conntrack 32768–131072), nftables с `nft -c -f` и откатом `/etc/nftables.conf`, профили `wireguard`, `amnezia`, `xray`, `openvpn`, `ipsec`, `docker`, флаги `--allow tcp:PORT`/`udp:PORT`, `--forward`, `--forward-ipv6`, `--tproxy`, `--kernel-backports`, opt-in swap (`--swap-size-gb`, `--skip-swap`), opt-in vanilla Docker CE (`--docker`), `--journald-limit`, `--help`/`--version` без root.
-- `docs/README_VPS_UNIVERSAL.md` — руководство универсального хоста; `tests/test_vps_universal.sh` — поведенческие тесты флагов, профилей, sysctl по RAM, nftables, SSH, swap, Docker и гигиены.
+- Общий терминальный профиль Noctalia LightGray во всех `optimize_*.sh`: статический Starship (`palette = "noctalia"`, `add_newline = false`, полный блок `[palettes.noctalia]` без `starship preset`), Fish с интерактивными хуками `starship`/`fzf`/`zoxide`/`atuin`/`direnv` и сокращениями Noctalia, JetBrainsMono Nerd Font 3.5.1 (закрепленный архив с SHA-256 в `/usr/local/share/fonts/JetBrainsMonoNerd`), конфиги `kitty/kitty.conf`, `kitty/themes/noctalia.conf`, `fontconfig/fonts.conf` и `atuin/config.toml`. Запись атомарная: чужие файлы копируются в `<файл>.backup.<время>.<суффикс>`, одинаковые не переписываются, симлинк заменяется. В `optimize_vps_universal.sh` профиль включается флагом `--terminal`.
+- `optimize_vps_universal.sh` (2.0.0) — универсальный VPN-хост Debian 12/13 вместо Amnezia-профиля: оператор и ключи SSH, закалка SSH с `sshd -t`/`sshd -T` и откатом, локали, синхронизация времени, `unattended-upgrades` только для безопасности, Fail2Ban с `backend = systemd`, адаптивный sysctl по RAM (BBR, `fq`/`fq_codel`, буферы 16–32 МиБ, conntrack 32768–131072), nftables с `nft -c -f` и откатом `/etc/nftables.conf`, профили `wireguard`, `xray`, `openvpn`, `ipsec`, `docker`, флаги `--allow tcp:PORT`/`udp:PORT`, `--forward`, `--forward-ipv6`, `--tproxy`, `--kernel-backports`, `--terminal`, opt-in swap (`--swap-size-gb`, `--skip-swap`), opt-in vanilla Docker CE (`--docker`), `--journald-limit`, `--help`/`--version` без root.
+- `docs/README_VPS_UNIVERSAL.md` — руководство универсального хоста; `tests/test_vps_universal.sh` — поведенческие тесты флагов, профилей, sysctl по RAM, nftables, SSH, swap, Docker, `--terminal` и гигиены.
 
 ### Изменено
-- README, `AGENTS.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, руководства других профилей и шаблоны issue/PR переведены на универсальный хост; `tests/test_embedded_copies.sh`, `test_locale_configuration.sh`, `test_optimize_distro_support.sh`, `test_repository_hygiene.sh`, `test_root_privileges_check.sh`, `test_truncated_download.sh` обновлены под новый скрипт.
-- `optimize_vps_universal.sh` использует только nftables (без UFW и `iptables-legacy`), не ставит Fish, Starship, Go, Node.js/fnm, irqbalance, tmpfs, udev-планировщики, CPU governor и служебные скрипты.
+- README, `AGENTS.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, руководства других профилей и шаблоны issue/PR переведены на универсальный хост; из README, руководств, шаблонов и картинок (`docs/assets/banner-*.svg`, `social-preview.svg`/`.png`) убраны упоминания прежнего бренда Amnezia, добавлен терминальный профиль и обновлена матрица возможностей.
+- Закрепленные версии: Starship 1.28.0, Go 1.27.5, JetBrainsMono Nerd Font 3.5.1 (fnm 1.39.0, gum 0.17.0 и `cuda-keyring` 1.1-1 без изменений).
+- `optimize_vps.sh` 3.1.0, `optimize_mini_pc.sh` 2.1.0, `optimize_wsl2.sh` 4.2.0: установка шрифтов и конфигов терминала, атомарная запись с бэкапом, HTTPS-запросы публичного IP, бэкапы `/etc/ssh/sshd_config` и `/etc/sysctl.conf` с временем в имени.
+- CI: добавлен шаг `Runner preflight` (задание должно идти не от root); проверка CRLF расширена на YAML/TXT/JSON-подобные файлы `.github` и `.editorconfig`.
+- `SECURITY.md`: отмечено исключение Node.js LTS (ставится fnm с nodejs.org без пина) и уточнены закрепленные загрузки.
+- Документация: исправлены устаревшие версии и команды, обновлены шаги, таблицы файлов и отката, убраны устаревшие упоминания прежнего бренда; в руководстве универсального хоста отмечено, что выпуск `v2026.10.21.1` еще не содержит `optimize_vps_universal.sh`.
+- `optimize_vps_universal.sh`: удалена устаревшая переменная `nft_tmp`; исправлены условия conntrack при `--forward-ipv6` в документации.
 
 ### Удалено
-- `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md` и `tests/test_amnezia_host_profile.sh` заменены универсальным профилем.
+- Профиль `amnezia` из `optimize_vps_universal.sh` (порт 443/tcp и 8443/udp при необходимости открываются через `--allow` и `--forward`); удалены `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md` и `tests/test_amnezia_host_profile.sh`.
+- Упоминания прежнего бренда в README, руководствах, шаблонах issue/PR и изображениях; внутренняя совместимость со старыми SSH drop-in по заголовку сохранена.
 
 ## [v2026.10.21.1] - 2026-10-21
 

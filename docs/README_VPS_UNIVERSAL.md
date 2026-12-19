@@ -2,14 +2,14 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-`optimize_vps_universal.sh` готовит чистый Debian 12/13 VPS как универсальный хост для любого VPN-сервиса: WireGuard, AmneziaWG/Amnezia, Xray/VLESS/REALITY, OpenVPN, IPsec и других. Скрипт настраивает только базу: пользователя-оператора, SSH, Fail2Ban, автоматические обновления безопасности, адаптивный сетевой стек, nftables и по желанию swap, Docker CE, ядро из Backports, лимит journald и модуль `nft_tproxy`. Сами VPN-протоколы, контейнеры и правила маршрутизации приложений он не ставит. Руководство для администратора, который запускает скрипт от root на целевой машине.
+`optimize_vps_universal.sh` готовит чистый Debian 12/13 VPS как универсальный хост для любого VPN-сервиса: WireGuard, Xray/VLESS/REALITY, OpenVPN, IPsec и других. Скрипт настраивает только базу: пользователя-оператора, SSH, Fail2Ban, автоматические обновления безопасности, адаптивный сетевой стек, nftables и по желанию swap, Docker CE, ядро из Backports, лимит journald и модуль `nft_tproxy`. Сами VPN-протоколы, контейнеры и правила маршрутизации приложений он не ставит. По флагу `--terminal` дополнительно ставится терминальный профиль Noctalia LightGray: Fish + Starship, JetBrainsMono Nerd Font и конфиги kitty/fontconfig/atuin. Руководство для администратора, который запускает скрипт от root на целевой машине.
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_vps_universal.sh` | `1.0.0` (`SCRIPT_VERSION`) | 12 (bookworm), 13 (trixie) | root: через `sudo` от обычного пользователя или root с `--user` | `/var/log/vps_universal_optimization.log` |
+| `optimize_vps_universal.sh` | `2.0.0` (`SCRIPT_VERSION`) | 12 (bookworm), 13 (trixie) | root: через `sudo` от обычного пользователя или root с `--user` | `/var/log/vps_universal_optimization.log` |
 
 > [!WARNING]
-> Скрипт обновляет пакеты, создает пользователя и выдает ему sudo без пароля, закрывает вход по SSH для всех остальных учетных записей и для root, переписывает sysctl, `/etc/nftables.conf` и конфигурацию Fail2Ban, включает nftables, при флагах создает swap и ставит Docker. Запускайте его только на целевой машине, не на рабочей станции. Перед запуском сделайте снимок VPS: единого отката нет, порядок ручного отката — в разделе [Повторный запуск и откат](#повторный-запуск-и-откат).
+> Скрипт обновляет пакеты, создает пользователя и выдает ему sudo без пароля, закрывает вход по SSH для всех остальных учетных записей и для root, переписывает sysctl, `/etc/nftables.conf` и конфигурацию Fail2Ban, включает nftables, при флагах создает swap, ставит Docker или настраивает терминальный профиль. Запускайте его только на целевой машине, не на рабочей станции. Перед запуском сделайте снимок VPS: единого отката нет, порядок ручного отката — в разделе [Повторный запуск и откат](#повторный-запуск-и-откат).
 
 ## Содержание
 
@@ -27,7 +27,7 @@
 
 ## Для чего
 
-Скрипт нужен, когда на VPS должен быть минимальный, но безопасный и предсказуемый хост под VPN-сервис, без привязки к Amnezia и без тяжелого стека разработки:
+Скрипт нужен, когда на VPS должен быть минимальный, но безопасный и предсказуемый хост под VPN-сервис, без привязки к конкретному VPN-приложению и без тяжелого стека разработки:
 
 - один пользователь-оператор с ключом SSH, в группе `sudo`, с sudo без пароля;
 - SSH только по ключу и только для этого пользователя (`AllowUsers`), порт задается флагом `--ssh-port`;
@@ -35,14 +35,15 @@
 - автоматические обновления безопасности через `unattended-upgrades` (только `-security`, без автоперезагрузки);
 - сетевой стек, адаптированный к объему RAM: BBR, `fq` или `fq_codel`, буферы 16–32 МиБ вместо фиксированных 64 МиБ, conntrack 32768–131072, loose `rp_filter = 2`;
 - firewall только на nftables: input `drop`, loopback, established/related, ICMP/ICMPv6 для PMTU и NDP, SSH и только выбранные порты;
-- явные профили `wireguard`, `amnezia`, `xray`, `openvpn`, `ipsec`, `docker`, которые задают только порты, ESP и forwarding/NAT, но не устанавливают сам сервис;
-- swap не создается по умолчанию; `--swap-size-gb N` создает `/swapfile` явно, `--skip-swap` оставлен для совместимости;
+- явные профили `wireguard`, `xray`, `openvpn`, `ipsec`, `docker`, которые задают только порты, ESP и forwarding/NAT, но не устанавливают сам сервис;
+- swap не создается по умолчанию; `--swap-size-gb N` создает `/swapfile` явно, `--skip-swap` отменяет создание swap;
 - vanilla Docker CE только с `--docker`, без `/etc/docker/daemon.json` и systemd override;
 - ядро из Debian Backports только по `--kernel-backports` на Debian 12, без сторонних ядер и патчей BBR;
 - локали `en_US.UTF-8` и `ru_RU.UTF-8` для SSH-клиентов с сохранением системного языка;
-- синхронизация времени через уже установленный NTP-сервис или `systemd-timesyncd`.
+- синхронизация времени через уже установленный NTP-сервис или `systemd-timesyncd`;
+- опциональный терминальный профиль Noctalia LightGray (`--terminal`): Fish + Starship, JetBrainsMono Nerd Font и конфиги kitty/fontconfig/atuin для root и оператора.
 
-Чего скрипт намеренно не делает: не ставит WireGuard, AmneziaWG, Xray, OpenVPN, IPsec, Docker-контейнеры и правила маршрутизации; не настраивает TPROXY (только загружает `nft_tproxy` по `--tproxy`); не ставит Fish, Starship, Go, Node.js/fnm, irqbalance, udev-планировщики, tmpfs-монтирования, CPU governor и служебные скрипты очистки. Для полного VPS с dev-стеком и UFW используйте [`optimize_vps.sh`](README_VPS.md).
+Чего скрипт намеренно не делает: не ставит WireGuard, Xray, OpenVPN, IPsec, Docker-контейнеры и правила маршрутизации; не настраивает TPROXY (только загружает `nft_tproxy` по `--tproxy`); без `--terminal` не ставит Fish, Starship, JetBrainsMono Nerd Font и конфиги терминала; не ставит Go, Node.js/fnm, irqbalance, udev-планировщики, tmpfs-монтирования, CPU governor и служебные скрипты очистки. Для полного VPS с dev-стеком и UFW используйте [`optimize_vps.sh`](README_VPS.md).
 
 ## Требования
 
@@ -54,6 +55,7 @@
 - `nft` из пакета `nftables`: скрипт проверяет конфигурацию `nft -c -f` до записи `/etc/nftables.conf` и применяет ее `nft -f`.
 - Интернет к `deb.debian.org` и для `--docker` к `download.docker.com`.
 - Для `--kernel-backports` на Debian 12 нужна перезагрузка после установки ядра. На Debian 13 шаг пропускается.
+- Для `--terminal` нужен доступ к `deb.debian.org` и `github.com` (Starship на Debian 12, архив JetBrainsMono Nerd Font 3.5.1, закрепленный по SHA-256).
 
 ## Быстрый старт
 
@@ -97,12 +99,6 @@ sudo ./optimize_vps_universal.sh --yes
 sudo ./optimize_vps_universal.sh --profile wireguard --yes
 ```
 
-Хост под Amnezia (443/tcp и 8443/udp, forwarding и NAT; сам Amnezia ставится отдельно приложением или вручную):
-
-```bash
-sudo ./optimize_vps_universal.sh --profile amnezia --docker --yes
-```
-
 Хост под Xray (только 443/tcp, без TPROXY и forwarding по умолчанию):
 
 ```bash
@@ -141,14 +137,12 @@ sudo ./optimize_vps_universal.sh --profile xray --tproxy --yes
 
 # Лимит systemd journal 500M
 sudo ./optimize_vps_universal.sh --journald-limit --yes
+
+# Терминальный профиль Noctalia LightGray (Fish, Starship, Nerd Font, конфиги kitty/fontconfig/atuin)
+sudo ./optimize_vps_universal.sh --terminal --yes
 ```
 
-Закрепленный выпуск вместо `main` (теги `vГГГГ.ММ.ДД`, см. [Версии и выпуски](../README.md#версии-и-выпуски)):
-
-```bash
-TAG=v2026.10.21.1   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
-bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$TAG/optimize_vps_universal.sh") --user "$OPERATOR" --yes
-```
+Закрепленный выпуск вместо `main` (теги `vГГГГ.ММ.ДД`, см. [Версии и выпуски](../README.md#версии-и-выпуски)): в выпуске `v2026.10.21.1` скрипта `optimize_vps_universal.sh` еще нет, поэтому до следующего выпуска используйте команды с `main` выше. После выпуска с этим скриптом замените в адресе `main` на тег выпуска.
 
 Справка и версия без root:
 
@@ -157,7 +151,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 ./optimize_vps_universal.sh --version
 ```
 
-Без `--yes` скрипт показывает выбранные параметры (пользователь, профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, SSH-порт) и спрашивает `Proceed? [y/N]`.
+Без `--yes` скрипт показывает выбранные параметры (пользователь, профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, терминальный профиль, SSH-порт) и спрашивает `Proceed? [y/N]`.
 
 ## Параметры запуска
 
@@ -170,30 +164,30 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 | `--ssh-port <port>` | 1–65535 | `22` | Порт SSH в drop-in sshd, Fail2Ban и nftables. |
 | `--allow tcp:<port>` | 1–65535 | — | Открыть дополнительный TCP-порт в nftables (можно несколько раз, дубли не добавляются). |
 | `--allow udp:<port>` | 1–65535 | — | Открыть дополнительный UDP-порт (можно несколько раз). |
-| `--profile <name>` | `wireguard`, `amnezia`, `xray`, `openvpn`, `ipsec`, `docker` | — | Пресет портов, ESP и forwarding/NAT. Можно несколько раз; сам VPN-сервис не устанавливается. |
+| `--profile <name>` | `wireguard`, `xray`, `openvpn`, `ipsec`, `docker` | — | Пресет портов, ESP и forwarding/NAT. Можно несколько раз; сам VPN-сервис не устанавливается. |
 | `--forward` | — | выключено | Включить IPv4 forwarding, цепочки forward/masquerade и conntrack timeouts. |
 | `--forward-ipv6` | — | выключено | Включить `net.ipv6.conf.all.forwarding = 1` (только по явному флагу). |
 | `--tproxy` | — | выключено | Добавить `nft_tproxy` в `modules-load.d` и загрузить модуль; правила TPROXY не создаются. |
 | `--qdisc <fq\|fq_codel>` | `fq` или `fq_codel` | `fq` | Значение `net.core.default_qdisc` для BBR. |
 | `--kernel-backports` | — | выключено | На Debian 12 подключить `bookworm-backports` и поставить `linux-image-<arch>` и `linux-headers-<arch>`; на Debian 13 пропускается. |
 | `--swap-size-gb <N>` | целое > 0 | не создается | Создать `/swapfile` размером N GiB и строку в `/etc/fstab`, если активного swap еще нет. |
-| `--skip-swap` | — | выключено | Не создавать swap (совместимость с прежним Amnezia-профилем); отменяет и явный размер. |
+| `--skip-swap` | — | выключено | Не создавать swap; отменяет и явный `--swap-size-gb`. |
 | `--docker` | — | выключено | Поставить vanilla Docker CE из официального репозитория с закрепленным ключом и добавить оператора в группу `docker`; включает forwarding. |
 | `--journald-limit` | — | выключено | Ограничить systemd journal 500M (`SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`) и перезапустить `systemd-journald`. |
+| `--terminal` | — | выключено | Установить Fish + Starship, JetBrainsMono Nerd Font 3.5.1 и доступные утилиты, записать терминальный профиль Noctalia LightGray (Starship, kitty, fontconfig, atuin, Fish и Bash) для root и оператора. |
 | `--yes` | — | выключено | Не задавать вопрос подтверждения и не останавливаться на предупреждении о смене пользователя. |
-| `--version` | — | — | Напечатать `optimize_vps_universal.sh 1.0.0` и выйти с кодом 0 без root. |
+| `--version` | — | — | Напечатать `optimize_vps_universal.sh 2.0.0` и выйти с кодом 0 без root. |
 | `--help`, `-h` | — | — | Показать справку и выйти с кодом 0 без root. |
 
 Неизвестный аргумент — `Unknown argument: ...`, справка в stderr и код 2. Все проверки значений (порты, размер swap, qdisc, профиль, файл ключа, `root` как `--user`) выполняются до проверки root и до любых изменений.
 
 ### Профили
 
-Профиль задает только набор портов/протоколов и forwarding/NAT; протокол и сервис на хосте вы разворачиваете сами (приложением Amnezia, контейнером, `apt`, вручную).
+Профиль задает только набор портов/протоколов и forwarding/NAT; протокол и сервис на хосте вы разворачиваете сами (приложением, контейнером, `apt`, вручную).
 
 | Профиль | Что добавляет | Forwarding/NAT |
 |---|---|---|
 | `wireguard` | `51820/udp` | да (`ip_forward`, masquerade) |
-| `amnezia` | `443/tcp`, `8443/udp` | да |
 | `xray` | `443/tcp` | нет (TPROXY только вручную через `--tproxy`) |
 | `openvpn` | `1194/udp` | да |
 | `ipsec` | `500/udp`, `4500/udp`, протокол ESP | нет (добавьте `--forward`, если нужен транзит) |
@@ -212,10 +206,11 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 5. **Целевой пользователь.** Существующему создает `~/.ssh` (0700), добавляет ключ из `--ssh-public-key`, файла или `authorized_keys` пользователя `SUDO_USER` без дублей; без источника и без ключей в `authorized_keys` останавливается до закалки SSH. Новый создается через `adduser --gecos "" --disabled-password`, имя проверяется, источник ключей выбирается до создания аккаунта; с `--yes` без ключа ошибка, без `--yes` скрипт просит вставить ключ.
 6. **Права и sudoers.** `usermod -aG sudo`; `/etc/sudoers.d/<имя>` и `/etc/sudoers.d/root` с `ALL=(ALL) NOPASSWD:ALL` через общий `common_safe_write_sudoers`: временный файл с точкой в имени, `chmod 440`, `visudo -cf`, затем атомарный `mv`; при ошибке прежний файл остается. Если группа `docker` уже есть, оператор добавляется в нее.
 7. **Синхронизация времени.** `common_enable_time_sync`: оставляет установленный `chrony`, `ntpsec`, `ntp`, `openntpd` или `systemd-timesyncd`, при отсутствии ставит `systemd-timesyncd`, затем `timedatectl set-ntp true`. Ошибка шага не останавливает скрипт.
-8. **Автообновления.** `/etc/apt/apt.conf.d/50unattended-upgrades` из общего шаблона: только `${distro_id}:${distro_codename}-security`, удаление неиспользуемых ядер/зависимостей, без автоматической перезагрузки. `/etc/apt/apt.conf.d/20auto-upgrades`: ежедневные списки и обновления, `AutocleanInterval 7`. Служба включается, если доступна systemd.
-9. **Swap.** По умолчанию не создается. С `--skip-swap` пропускается. С `--swap-size-gb N`: если активный swap уже есть — не трогается; если `/swapfile` существует, но не активен — не перезаписывается; иначе `fallocate -l NG` (или `dd`), `chmod 600`, `mkswap`, `swapon` и одна строка `/swapfile none swap sw 0 0` в `/etc/fstab`.
-10. **Docker CE** (только `--docker`). Ключ скачивается заново и принимается только с закрепленным отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` в `/etc/apt/keyrings/docker.gpg`; при отказе шаг останавливается, репозиторий не добавляется. Источник deb822 `/etc/apt/sources.list.d/docker.sources`, пакеты `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`. Включаются `docker.service`/`docker.socket`, создается группа `docker`, оператор добавляется в нее. `daemon.json` и systemd override не пишутся. В конце скрипт предупреждает, что Docker публикует порты своими правилами в обход input, и проверяет `docker ps` и `ss -tulpn` (если команды доступны).
-11. **Модули и sysctl.** `/etc/modules-load.d/99-vps-universal.conf`: `tcp_bbr`, `tun`, `wireguard`; с `--tproxy` дополнительно `nft_tproxy`. Модули загружаются через `modprobe`. `/etc/sysctl.d/99-vps-universal.conf` применяется `sysctl -e -p`. Значения зависят от `MemTotal`:
+8. **Терминальный профиль Noctalia LightGray** (только `--terminal`). Ставит `fish`, `git`, `curl`, `fontconfig`, `fonts-jetbrains-mono`, `xz-utils`, Starship (пакет Debian на Debian 13 или закрепленный релиз 1.28.0 с SHA-256), JetBrainsMono Nerd Font 3.5.1 из закрепленного архива в `/usr/local/share/fonts/JetBrainsMonoNerd` с `fc-cache` и доступные утилиты `zoxide`, `direnv`, `eza`, `git-delta`, `lazygit`, `atuin`, `duf`. Для root и оператора пишется общий терминальный профиль: `~/.config/starship.toml` (статический конфиг с `palette = "noctalia"`, `add_newline = false`), `~/.config/fish/config.fish` (профиль `vps`, интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv`), `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml` и `~/.bashrc` с переходом в Fish. Чужие файлы сохраняются в `*.backup.<время>.<суффикс>`, одинаковые не переписываются.
+9. **Автообновления.** `/etc/apt/apt.conf.d/50unattended-upgrades` из общего шаблона: только `${distro_id}:${distro_codename}-security`, удаление неиспользуемых ядер/зависимостей, без автоматической перезагрузки. `/etc/apt/apt.conf.d/20auto-upgrades`: ежедневные списки и обновления, `AutocleanInterval 7`. Служба включается, если доступна systemd.
+10. **Swap.** По умолчанию не создается. С `--skip-swap` пропускается. С `--swap-size-gb N`: если активный swap уже есть — не трогается; если `/swapfile` существует, но не активен — не перезаписывается; иначе `fallocate -l NG` (или `dd`), `chmod 600`, `mkswap`, `swapon` и одна строка `/swapfile none swap sw 0 0` в `/etc/fstab`.
+11. **Docker CE** (только `--docker`). Ключ скачивается заново и принимается только с закрепленным отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` в `/etc/apt/keyrings/docker.gpg`; при отказе шаг останавливается, репозиторий не добавляется. Источник deb822 `/etc/apt/sources.list.d/docker.sources`, пакеты `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`. Включаются `docker.service`/`docker.socket`, создается группа `docker`, оператор добавляется в нее. `daemon.json` и systemd override не пишутся. В конце скрипт предупреждает, что Docker публикует порты своими правилами в обход input, и проверяет `docker ps` и `ss -tulpn` (если команды доступны).
+12. **Модули и sysctl.** `/etc/modules-load.d/99-vps-universal.conf`: `tcp_bbr`, `tun`, `wireguard`; с `--tproxy` дополнительно `nft_tproxy`. Модули загружаются через `modprobe`. `/etc/sysctl.d/99-vps-universal.conf` применяется `sysctl -e -p`. Значения зависят от `MemTotal`:
 
     | RAM | `rmem/wmem_default` | `rmem/wmem_max` | `netdev_max_backlog` | `somaxconn` | `nf_conntrack_max` |
     |---|---|---|---|---|---|
@@ -223,12 +218,12 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
     | больше 1 GiB, меньше 4 GiB | 262144 до 2 GiB, 524288 выше | 16777216 (16 МиБ) | 8192 | 4096 до 2 GiB, 8192 выше | 65536 |
     | 4 GiB и больше | 524288 | 33554432 (32 МиБ) | 16384 | 8192 | 131072 |
 
-    Постоянно задаются: `net.core.default_qdisc = <qdisc>`, `net.ipv4.tcp_congestion_control = bbr`, `optmem_max = 2097152`, `tcp_rmem`/`tcp_wmem = 4096 <default> <max>`, `udp_rmem_min = udp_wmem_min = 16384`, `tcp_fastopen = 3`, `tcp_slow_start_after_idle = 0`, `tcp_tw_reuse = 1`, `tcp_fin_timeout = 15`, `tcp_mtu_probing = 1`, `tcp_syncookies = 1`, `rp_filter = 2` для `all` и `default`, `accept_source_route = 0`, `accept_redirects = 0`, `send_redirects = 0`, `vm.swappiness = 10`. Байтовых значений в `udp_mem` нет; `vm.overcommit_memory`, `kernel.pid_max` и `vm.min_free_kbytes` не задаются. `ip_forward = 1` и timeouts conntrack (`udp_timeout = 60`, `udp_timeout_stream = 120`, `tcp_timeout_established = 1800`) появляются только при forwarding (профиль или `--forward`); `net.ipv6.conf.all.forwarding = 1` — только с `--forward-ipv6`. GRO/GSO/TSO и очереди NIC скрипт не отключает и не перенастраивает.
-12. **Fail2Ban.** `/etc/fail2ban/jail.local`: `[DEFAULT]` `bantime = 3600`, `findtime = 600`, `maxretry = 5`, `backend = systemd`; `[sshd]` `enabled = true`, `port = <ssh-port>`, `maxretry = 3`, `bantime = 7200`. Если файл уже совпадает, он не перезаписывается; отличающийся сохраняется в `jail.local.backup.<дата_время>`. Служба включается и перезапускается.
-13. **Лимит journald** (только `--journald-limit`). `/etc/systemd/journald.conf.d/00-journal-size.conf` с `SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`; перезапуск `systemd-journald`.
-14. **Закалка SSH.** Пишется `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf`: `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`, `ChallengeResponseAuthentication no`, `X11Forwarding no`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxAuthTries 3`, `AllowUsers <пользователь>`, `Port <ssh-port>`. Прежний drop-in этого пути сохраняется во временный файл; старые `00-amnezia-host-hardening.conf` и `99-amnezia-host-hardening.conf` (только если это наши файлы по заголовку) временно сохраняются и удаляются. Затем `sshd -t`, сверка действующих значений через `sshd -T` (`common_sshd_effective_mismatches`) и перезапуск `ssh.service` (запасной `sshd.service`). При любой ошибке (синтаксис, расхождение, перезапуск) прежние drop-in возвращаются, SSH перезапускается со старой конфигурацией; без systemd смена порта отклоняется до изменений, а при том же порте drop-in пишется с предупреждением перезапустить SSH вручную.
-15. **nftables.** См. [Firewall nftables и профили](#firewall-nftables-и-профили).
-16. **Сводка.** Выводит выбранные профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, таблицу nftables; напоминает перелогиниться для Docker и перезагрузиться после `--kernel-backports`.
+    Постоянно задаются: `net.core.default_qdisc = <qdisc>`, `net.ipv4.tcp_congestion_control = bbr`, `optmem_max = 2097152`, `tcp_rmem`/`tcp_wmem = 4096 <default> <max>`, `udp_rmem_min = udp_wmem_min = 16384`, `tcp_fastopen = 3`, `tcp_slow_start_after_idle = 0`, `tcp_tw_reuse = 1`, `tcp_fin_timeout = 15`, `tcp_mtu_probing = 1`, `tcp_syncookies = 1`, `rp_filter = 2` для `all` и `default`, `accept_source_route = 0`, `accept_redirects = 0`, `send_redirects = 0`, `vm.swappiness = 10`. Байтовых значений в `udp_mem` нет; `vm.overcommit_memory`, `kernel.pid_max` и `vm.min_free_kbytes` не задаются. `ip_forward = 1` появляется при IPv4 forwarding (профиль с forwarding или `--forward`); timeouts conntrack (`udp_timeout = 60`, `udp_timeout_stream = 120`, `tcp_timeout_established = 1800`) — при любом forwarding, включая `--forward-ipv6`; `net.ipv6.conf.all.forwarding = 1` — только с `--forward-ipv6`. GRO/GSO/TSO и очереди NIC скрипт не отключает и не перенастраивает.
+13. **Fail2Ban.** `/etc/fail2ban/jail.local`: `[DEFAULT]` `bantime = 3600`, `findtime = 600`, `maxretry = 5`, `backend = systemd`; `[sshd]` `enabled = true`, `port = <ssh-port>`, `maxretry = 3`, `bantime = 7200`. Если файл уже совпадает, он не перезаписывается; отличающийся сохраняется в `jail.local.backup.<дата_время>`. Служба включается и перезапускается.
+14. **Лимит journald** (только `--journald-limit`). `/etc/systemd/journald.conf.d/00-journal-size.conf` с `SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`; перезапуск `systemd-journald`.
+15. **Закалка SSH.** Пишется `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf`: `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`, `ChallengeResponseAuthentication no`, `X11Forwarding no`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxAuthTries 3`, `AllowUsers <пользователь>`, `Port <ssh-port>`. Прежний drop-in этого пути сохраняется во временный файл; прежние drop-in наших старых версий (только если они распознаны по заголовку или содержимому) временно сохраняются и удаляются. Затем `sshd -t`, сверка действующих значений через `sshd -T` (`common_sshd_effective_mismatches`) и перезапуск `ssh.service` (запасной `sshd.service`). При ошибке `sshd -t` или расхождении `sshd -T` прежние drop-in возвращаются, SSH не перезапускается; при ошибке перезапуска прежние drop-in возвращаются и SSH перезапускается со старой конфигурацией. Без systemd смена порта отклоняется до изменений, а при том же порте drop-in пишется с предупреждением перезапустить SSH вручную.
+16. **nftables.** См. [Firewall nftables и профили](#firewall-nftables-и-профили).
+17. **Сводка.** Выводит выбранные профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, таблицу nftables; напоминает перелогиниться для Docker и перезагрузиться после `--kernel-backports`.
 
 ## Firewall nftables и профили
 
@@ -249,7 +244,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 
 | Путь | Что | Как откатить |
 |---|---|---|
-| `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf` | закалка SSH; старые `00/99-amnezia-host-hardening.conf` наших версий удаляются | `rm` файла, `sshd -t`, `systemctl restart ssh`; прежние значения вернутся из `sshd_config` и других drop-in |
+| `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf` | закалка SSH; прежние drop-in наших старых версий (по заголовку) удаляются | `rm` файла, `sshd -t`, `systemctl restart ssh`; прежние значения вернутся из `sshd_config` и других drop-in |
 | `/etc/sudoers.d/<пользователь>`, `/etc/sudoers.d/root` | `<имя> ALL=(ALL) NOPASSWD:ALL`, `root ALL=(ALL) NOPASSWD:ALL` | `rm` файлов; `gpasswd -d <пользователь> sudo` при необходимости |
 | `/home/<пользователь>/.ssh/authorized_keys` | добавленные ключи (0600), без дублей | удалить добавленные строки; созданного пользователя — `deluser --remove-home <имя>` (необратимо) |
 | `/etc/locale.gen` | строки `en_US.UTF-8 UTF-8`, `ru_RU.UTF-8 UTF-8` | удалить лишние строки и выполнить `locale-gen` |
@@ -263,6 +258,9 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 | `/etc/apt/keyrings/docker.gpg`, `/etc/apt/sources.list.d/docker.sources` | ключ Docker с закрепленным отпечатком, источник deb822 (только `--docker`) | `rm` обоих, `apt-get update`; пакеты — `apt-get purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin` |
 | `/etc/apt/sources.list.d/debian-backports.sources` | `bookworm-backports` (только `--kernel-backports` на Debian 12) | `rm`, `apt-get update`; установленное ядро остается до удаления пакетов |
 | `/var/log/vps_universal_optimization.log` | сообщения скрипта | `rm` |
+| `~/.config/starship.toml`, `~/.config/fish/config.fish`, `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml`, `~/.bashrc` (root и оператор, только `--terminal`) | терминальный профиль Noctalia LightGray; чужие файлы сохранены в `*.backup.<время>.<суффикс>` | удалить файлы, вернуть копии `*.backup.*`; `apt-get purge fish` |
+| `/usr/local/share/fonts/JetBrainsMonoNerd`, пакет `fonts-jetbrains-mono` (только `--terminal`) | JetBrainsMono Nerd Font 3.5.1 и JetBrains Mono | `rm -rf` каталога, `apt-get purge fonts-jetbrains-mono`, `fc-cache -f` |
+| `/usr/local/bin/starship` (Debian 12, только `--terminal`) | Starship 1.28.0 | удалить файл; на Debian 13 — `apt-get remove starship` |
 
 ## Проверка после запуска
 
@@ -282,15 +280,18 @@ swapon --show
 locale -a | grep -Ei '^(en_US|ru_RU)\.utf-?8$'
 sudo -n true && echo 'sudo без пароля работает'
 cat /etc/apt/apt.conf.d/50unattended-upgrades
+# после --terminal:
+fish --version && starship --version
+fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 ```
 
-Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` пуст по умолчанию или показывает `/swapfile` после `--swap-size-gb`.
+Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` пуст по умолчанию или показывает `/swapfile` после `--swap-size-gb`. После `--terminal` в `~/.config` есть конфиги Starship, kitty, fontconfig и atuin, а `fc-list` видит `JetBrainsMono Nerd Font Mono`.
 
 После `--kernel-backports` перезагрузитесь и проверьте `uname -r` (на Debian 12 версия содержит `+bpo`). После `--docker` перелогиньтесь перед использованием Docker без sudo и проверьте опубликованные порты (`docker ps`, `ss -tulpn`). Для проверки запрета лишних портов с другой машины: `nmap -Pn -p- <IP>` покажет только SSH и выбранные профилем/`--allow` порты (ICMP отдельно).
 
 ## Повторный запуск и откат
 
-Повторный запуск с теми же флагами идемпотентен: конфигурации переписываются тем же содержимым, `authorized_keys` не дублирует ключи, `jail.local` создает backup только при отличии, активный swap не пересоздается, `nftables.conf` перепроверяется и применяется заново, sudoers остается проверенным. Если `sshd -T` показывает расхождение из-за чужого drop-in, который сортируется раньше `00-vps-universal-hardening.conf`, или строки выше `Include` в `/etc/ssh/sshd_config`, скрипт останавливается и возвращает прежний drop-in без перезапуска SSH.
+Повторный запуск с теми же флагами идемпотентен: конфигурации переписываются тем же содержимым, одинаковые файлы терминального профиля не переписываются, чужие получают копию `*.backup.<время>.<суффикс>` один раз, `authorized_keys` не дублирует ключи, `jail.local` создает backup только при отличии, активный swap не пересоздается, `nftables.conf` перепроверяется и применяется заново, sudoers остается проверенным. Если `sshd -T` показывает расхождение из-за чужого drop-in, который сортируется раньше `00-vps-universal-hardening.conf`, или строки выше `Include` в `/etc/ssh/sshd_config`, скрипт останавливается и возвращает прежний drop-in без перезапуска SSH.
 
 Смена `--ssh-port`: скрипт сначала проверяет и перезапускает SSH на новом порту, затем применяет nftables с новым портом. Держите текущую сессию открытой и проверьте вход по новому порту из второй сессии; старый порт из прежнего `/etc/nftables.conf` заменяется при применении. Если запуск прервался до шага firewall, прежний `nftables.conf` еще открывает старый порт, а sshd уже может слушать новый: не закрывайте текущую сессию и повторите запуск или восстановите доступ через консоль провайдера.
 
