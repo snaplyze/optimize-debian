@@ -40,7 +40,7 @@ main() {
         exit 0
     fi
 
-    test_script_non_root_guard "optimize_amnezia_host.sh"
+    test_script_non_root_guard "optimize_vps_universal.sh"
     test_script_non_root_guard "optimize_vps.sh"
     test_script_non_root_guard "optimize_mini_pc.sh"
     test_script_non_root_guard "optimize_wsl2.sh"

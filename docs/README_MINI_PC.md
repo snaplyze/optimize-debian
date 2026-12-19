@@ -319,7 +319,7 @@ Docker пишет правила iptables в обход UFW: порты из `do
 
 ### Ошибка setlocale при входе по SSH
 
-Обе локали генерируются шагом Locales & Timezone. Для уже настроенного сервера см. [исправление в руководстве Amnezia](README_AMNEZIA_HOST.md#ошибка-setlocale-при-входе-по-ssh).
+Обе локали генерируются шагом Locales & Timezone. Для уже настроенного сервера см. [исправление в руководстве универсального хоста](README_VPS_UNIVERSAL.md#ошибка-setlocale-при-входе-по-ssh).
 
 ### fnm или node не найдены
 

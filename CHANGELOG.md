@@ -4,6 +4,17 @@
 
 ## [Не выпущено]
 
+### Добавлено
+- `optimize_vps_universal.sh` (1.0.0) — универсальный VPN-хост Debian 12/13 вместо Amnezia-профиля: оператор и ключи SSH, закалка SSH с `sshd -t`/`sshd -T` и откатом, локали, синхронизация времени, `unattended-upgrades` только для безопасности, Fail2Ban с `backend = systemd`, адаптивный sysctl по RAM (BBR, `fq`/`fq_codel`, буферы 16–32 МиБ, conntrack 32768–131072), nftables с `nft -c -f` и откатом `/etc/nftables.conf`, профили `wireguard`, `amnezia`, `xray`, `openvpn`, `ipsec`, `docker`, флаги `--allow tcp:PORT`/`udp:PORT`, `--forward`, `--forward-ipv6`, `--tproxy`, `--kernel-backports`, opt-in swap (`--swap-size-gb`, `--skip-swap`), opt-in vanilla Docker CE (`--docker`), `--journald-limit`, `--help`/`--version` без root.
+- `docs/README_VPS_UNIVERSAL.md` — руководство универсального хоста; `tests/test_vps_universal.sh` — поведенческие тесты флагов, профилей, sysctl по RAM, nftables, SSH, swap, Docker и гигиены.
+
+### Изменено
+- README, `AGENTS.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, руководства других профилей и шаблоны issue/PR переведены на универсальный хост; `tests/test_embedded_copies.sh`, `test_locale_configuration.sh`, `test_optimize_distro_support.sh`, `test_repository_hygiene.sh`, `test_root_privileges_check.sh`, `test_truncated_download.sh` обновлены под новый скрипт.
+- `optimize_vps_universal.sh` использует только nftables (без UFW и `iptables-legacy`), не ставит Fish, Starship, Go, Node.js/fnm, irqbalance, tmpfs, udev-планировщики, CPU governor и служебные скрипты.
+
+### Удалено
+- `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md` и `tests/test_amnezia_host_profile.sh` заменены универсальным профилем.
+
 ## [v2026.10.21.1] - 2026-10-21
 
 Второй выпуск: оформление и документация, файлы сообщества и исправления, найденные при сверке документов с кодом (`docs/plan.md`, этап «Оформление и документация 2026-10-21»).

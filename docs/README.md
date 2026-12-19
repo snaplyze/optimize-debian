@@ -9,7 +9,7 @@
 | Руководство | Для чего | Скрипт | Debian |
 |---|---|---|---|
 | [VPS](README_VPS.md) | VPS на 1–4 ГБ RAM: ядро из Debian Backports на Debian 12, sysctl под VPN-трафик, Fish и Starship, Go, Node.js (fnm), Docker, SSH hardening, Fail2Ban, UFW | `optimize_vps.sh` | 12, 13 |
-| [AmneziaVPN host](README_AMNEZIA_HOST.md) | Базовая настройка хоста под AmneziaVPN: sysctl, Fish и Starship, ядро из Backports по флагу, Docker CE, двухфазный UFW | `optimize_amnezia_host.sh` | 12, 13 |
+| [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) | Чистый хост под любой VPN-сервис: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap и Docker | `optimize_vps_universal.sh` | 12, 13 |
 | [Mini PC](README_MINI_PC.md) | Домашний сервер на Intel N5095: ядро из Backports на Debian 12, QuickSync, Samba, Fish и Starship, Docker | `optimize_mini_pc.sh` | 12, 13 |
 | [WSL2](README_WSL2.md) | Debian в WSL2: systemd, Fish и Starship, NVIDIA/CUDA, настройка под ML, стек разработчика | `optimize_wsl2.sh` | 12, 13 |
 | [Обновление до Debian 13](README_UPGRADE.md) | Обновление серверной установки Debian 11 или 12 до 13 с бэкапом и проверками SSH | `upgrade-to-debian13.sh` | 11 или 12 → 13 |
@@ -19,7 +19,7 @@
 | Руководство | Быстрый старт | Параметры | Файлы на машине | Откат |
 |---|---|---|---|---|
 | VPS | [Быстрый старт](README_VPS.md#быстрый-старт) | [Параметры запуска](README_VPS.md#параметры-запуска) | [Файлы, которые пишет скрипт](README_VPS.md#файлы-которые-пишет-скрипт) | [Повторный запуск и откат](README_VPS.md#повторный-запуск-и-откат) |
-| AmneziaVPN host | [Быстрый старт](README_AMNEZIA_HOST.md#быстрый-старт) | [Параметры запуска](README_AMNEZIA_HOST.md#параметры-запуска) | [Файлы, которые пишет скрипт](README_AMNEZIA_HOST.md#файлы-которые-пишет-скрипт) | [Повторный запуск и откат](README_AMNEZIA_HOST.md#повторный-запуск-и-откат) |
+| Универсальный VPN-хост | [Быстрый старт](README_VPS_UNIVERSAL.md#быстрый-старт) | [Параметры запуска](README_VPS_UNIVERSAL.md#параметры-запуска) | [Файлы, которые пишет скрипт](README_VPS_UNIVERSAL.md#файлы-которые-пишет-скрипт) | [Повторный запуск и откат](README_VPS_UNIVERSAL.md#повторный-запуск-и-откат) |
 | Mini PC | [Быстрый старт](README_MINI_PC.md#быстрый-старт) | [Параметры запуска](README_MINI_PC.md#параметры-запуска) | [Файлы, которые пишет скрипт](README_MINI_PC.md#файлы-которые-пишет-скрипт) | [Повторный запуск и откат](README_MINI_PC.md#повторный-запуск-и-откат) |
 | WSL2 | [Быстрый старт](README_WSL2.md#быстрый-старт) | [Параметры запуска](README_WSL2.md#параметры-запуска) | [Файлы, которые пишет скрипт](README_WSL2.md#файлы-которые-пишет-скрипт) | [Повторный запуск и откат](README_WSL2.md#повторный-запуск-и-откат) |
 | Обновление до Debian 13 | [Быстрый старт](README_UPGRADE.md#быстрый-старт) | [Параметры запуска](README_UPGRADE.md#параметры-запуска) | [Логи и бэкапы](README_UPGRADE.md#логи-и-бэкапы) | [Восстановление после сбоя](README_UPGRADE.md#восстановление-после-сбоя) |

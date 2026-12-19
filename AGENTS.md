@@ -2,10 +2,10 @@
 
 ## Сведения о проекте
 
-- Назначение: Bash-скрипты настройки Debian 12/13 под VPS, хост AmneziaVPN, мини-ПК Intel N5095 и WSL2 и обновления Debian 11/12 до 13. Пользователи — администраторы, которые запускают скрипт от root на целевой машине, обычно как `bash <(curl -fsSL https://raw.githubusercontent.com/snaplyze/optimize-debian/main/<script>.sh)`.
+- Назначение: Bash-скрипты настройки Debian 12/13 под VPS, универсальный VPN-хост, мини-ПК Intel N5095 и WSL2 и обновления Debian 11/12 до 13. Пользователи — администраторы, которые запускают скрипт от root на целевой машине, обычно как `bash <(curl -fsSL https://raw.githubusercontent.com/snaplyze/optimize-debian/main/<script>.sh)`.
 - `main` — это релиз: README и `docs/` запускают скрипты прямо из `main`, поэтому слитое туда сразу получают пользователи. Закрепленные выпуски — теги `vГГГГ.ММ.ДД` с GitHub Release (раздел «Версии и выпуски» в README).
 - Каждый `optimize_*.sh` обязан работать одним файлом: `lib/*.sh` подключается, только если читается в `$SCRIPT_DIR/lib`, иначе работают встроенные копии нужных скрипту функций (группами под `if ! declare -F`). Меняешь функцию в `lib/` — меняй ее копии в каждом `optimize_*.sh`: копии сверяет с `lib/` тест `tests/test_embedded_copies.sh`. `upgrade-to-debian13.sh` от `lib/` не зависит.
-- Скрипты меняют ядро, пользователей, sudoers, SSH, firewall и sysctl: на рабочей станции не запускай их ни от root, ни через sudo; запуск от root — только на одноразовой Debian-машине. `--help` у всех пяти скриптов работает без root и ничего не меняет. `optimize_vps.sh`, `optimize_mini_pc.sh` и `optimize_wsl2.sh` других аргументов не принимают (неизвестный аргумент — код 2), а их шаги идут из `optimize_main`, вызванной последней строкой, поэтому оборванная загрузка ничего не исполняет.
+- Скрипты меняют ядро, пользователей, sudoers, SSH, firewall и sysctl: на рабочей станции не запускай их ни от root, ни через sudo; запуск от root — только на одноразовой Debian-машине. `--help` у всех пяти скриптов работает без root и ничего не меняет; у `optimize_vps_universal.sh` также есть `--version`. `optimize_vps.sh`, `optimize_mini_pc.sh` и `optimize_wsl2.sh` других аргументов не принимают (неизвестный аргумент — код 2), а их шаги идут из `optimize_main`, вызванной последней строкой; `optimize_vps_universal.sh` принимает флаги (`--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--yes` и другие), его шаги идут из `optimize_run_steps`, вызванной из `optimize_main` последней строки, поэтому оборванная загрузка ничего не исполняет.
 - Быстрый сигнал (около 1 с): `bash -n <файл>` и `bash tests/<затронутый тест>.sh`. `bash -n a.sh b.sh` проверяет только `a.sh`: остальные файлы становятся аргументами.
 - Полная проверка перед PR (около 10 с; проверено 2026-10-20 на bash 5.3 и shellcheck 0.11.0), из корня репозитория и не от root, иначе `tests/test_root_privileges_check.sh` пропускается:
   - `bash -c 'for f in *.sh lib/*.sh tests/*.sh; do bash -n "$f" || exit 1; done'`
@@ -33,7 +33,7 @@ This repository is a Bash toolkit for Debian provisioning and upgrades. The main
 | Script | Target | Supported source OS |
 |---|---|---|
 | `optimize_vps.sh` | VPS (1–4 GB RAM, 10G VPN workloads, Debian Backports kernel, Fish, Starship, Go, Node.js/fnm, Docker) | Debian 12 and 13 |
-| `optimize_amnezia_host.sh` | AmneziaVPN host baseline (10G sysctl, Fish, Starship, optional Debian Backports kernel, vanilla Docker, two-phase UFW) | Debian 12 and 13 |
+| `optimize_vps_universal.sh` | Universal VPN host baseline (adaptive sysctl, nftables with port presets, optional swap/Docker/Backports kernel, Fail2Ban, unattended-upgrades) | Debian 12 and 13 |
 | `optimize_mini_pc.sh` | Intel N5095 home/media server (Debian Backports kernel, QuickSync, Samba, Fish, Starship, Docker) | Debian 12 and 13 |
 | `optimize_wsl2.sh` | WSL2 (systemd, Fish, Starship, NVIDIA/CUDA, ML tuning, dev stack) | Debian 12 and 13 |
 | `upgrade-to-debian13.sh` | Guided upgrade of any server Debian installation to 13 with SSH safety checks and backups | Debian 11 or 12 only |
@@ -44,7 +44,7 @@ The four `optimize_*.sh` scripts enforce Debian 12 or 13 at startup and exit imm
 - `lib/tui.sh`: Charmbracelet `gum` installer, backend detection, and modal helpers.
 - `tests/`: automated Bash test suite covering hygiene, distro support, TUI, upgrade logic, and profile contracts.
 - `README.md`: top-level usage, quickstart, and feature matrix; `CHANGELOG.md`: releases and script version history (Keep a Changelog, section `[Не выпущено]` for merged but unreleased changes).
-- `docs/`: per-environment guides (`README_VPS.md`, `README_AMNEZIA_HOST.md`, `README_MINI_PC.md`, `README_WSL2.md`, `README_UPGRADE.md`), the index `docs/README.md`, `docs/ARCHITECTURE.md` (repository internals for contributors), `docs/plan.md` (task registry), images in `docs/assets/` (README banner, social preview).
+- `docs/`: per-environment guides (`README_VPS.md`, `README_VPS_UNIVERSAL.md`, `README_MINI_PC.md`, `README_WSL2.md`, `README_UPGRADE.md`), the index `docs/README.md`, `docs/ARCHITECTURE.md` (repository internals for contributors), `docs/plan.md` (task registry), images in `docs/assets/` (README banner, social preview).
 - Community files: `LICENSE` (MIT), `SECURITY.md` (private vulnerability reports through GitHub), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue forms in `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.editorconfig`.
 
 This project does not build artifacts. Runtime logs are written on target machines under `/var/log/` and must never be committed.
@@ -53,7 +53,7 @@ This project does not build artifacts. Runtime logs are written on target machin
 Use Bash consistently. Match the style of the file being edited:
 
 - `optimize_vps.sh` / `optimize_mini_pc.sh` / `optimize_wsl2.sh`: `#!/bin/bash`, `set -e` or `set -Eeuo pipefail`, output helpers `log`, `warn`, `error`, `info`, `progress`, `section`.
-- `optimize_amnezia_host.sh`: `#!/usr/bin/env bash`, `set -euo pipefail`, unified clean output helpers.
+- `optimize_vps_universal.sh`: `#!/usr/bin/env bash`, `set -Eeuo pipefail`, unified clean output helpers, no TUI: flags and `--yes`.
 - `upgrade-to-debian13.sh`: `#!/usr/bin/env bash`, `set -euo pipefail`, minimal output helpers `log`, `warn`, `err`.
 - Prefer `#!/usr/bin/env bash` and `set -euo pipefail` in new or heavily refactored scripts unless the file already follows a different established pattern.
 - 4-space indentation inside functions and conditionals.
@@ -69,11 +69,12 @@ Match existing filenames: lowercase, underscore-separated, environment-specific,
 - **Backup before destructive steps**: `upgrade-to-debian13.sh` snapshots APT, SSH, and firewall state to `/root/upgrade-backup-<TS>/` before every major step.
 - **SSH safety**: The upgrade script validates `sshd` and port listening after each major Debian version step. Do not remove or bypass these checks.
 - **Username validation**: `optimize_vps.sh` and `optimize_mini_pc.sh` include retry loops for username input — preserve this pattern when modifying user-creation logic.
-- **Debian Backports kernel**: VPS, mini-PC, and Amnezia host scripts configure `bookworm-backports` on Debian 12 to install the latest official Debian LTS kernel (`linux-image-${ARCH}`, `linux-headers-${ARCH}`). Debian 13 uses its modern mainline kernel.
-- **Fish shell + Starship**: All optimize scripts configure Fish shell with the Starship `nerd-font-symbols` preset. User default shell in `/etc/passwd` remains `/bin/bash` for non-interactive POSIX compatibility; interactive sessions auto-switch to Fish via `~/.bashrc`.
+- **Debian Backports kernel**: VPS, mini-PC, and universal host scripts configure `bookworm-backports` on Debian 12 to install the latest official Debian LTS kernel (`linux-image-${ARCH}`, `linux-headers-${ARCH}`); the universal host does this only with `--kernel-backports`. Debian 13 uses its modern mainline kernel.
+- **Fish shell + Starship**: VPS, mini-PC, and WSL2 scripts configure Fish shell with the Starship `nerd-font-symbols` preset. User default shell in `/etc/passwd` remains `/bin/bash` for non-interactive POSIX compatibility; interactive sessions auto-switch to Fish via `~/.bashrc`. The universal host intentionally has no Fish, Starship, Go, or Node.js stack.
 - **SSH hardening drop-ins**: sshd keeps the first value it reads and loads `/etc/ssh/sshd_config.d/*.conf` in name order, so hardening goes to a `00-*.conf` drop-in and is confirmed with `common_sshd_effective_mismatches` (`sshd -T`) after `sshd -t` and before the restart; on a mismatch the drop-in is reverted and sshd is not restarted.
 - **Atomic Sudoers Validation**: Any changes to `/etc/sudoers.d/*` must use `common_safe_write_sudoers` (or its embedded fallback) to validate syntax via `visudo -cf` on a temporary file before moving it into place; on error the temporary file is removed and the previous file stays unchanged.
 - **Reverse Path Filtering**: All optimize scripts configure Loose `rp_filter = 2` (`net.ipv4.conf.all.rp_filter = 2` and `default.rp_filter = 2`) to ensure proper asymmetric packet routing for WireGuard, AmneziaWG, OpenVPN, and Docker bridge interfaces.
+- **Firewall of the universal host**: only nftables, validated with `nft -c -f` before `/etc/nftables.conf` is replaced; only table `inet vps_universal` is managed, input policy is `drop`, profiles add ports/ESP/forwarding only, and UFW/`iptables-legacy` are not used.
 - **CUDA**: `optimize_wsl2.sh` uses the official NVIDIA `cuda-keyring` method targeting the detected Debian version (`debian12` or `debian13` for amd64). Do not install broad `cuda` metapackages in WSL.
 
 ## Testing Guidelines

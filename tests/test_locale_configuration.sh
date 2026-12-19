@@ -71,7 +71,7 @@ EOF
 
 test_profile_contracts() {
     local script
-    for script in optimize_amnezia_host.sh optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
+    for script in optimize_vps_universal.sh optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
         grep -Eq '^[[:space:]]*common_generate_utf8_locales /etc/locale.gen$' "$ROOT_DIR/$script" || \
             fail "$script must generate English and Russian locales"
         if grep -Eq '^(export )?LC_ALL=[$]DEFAULT_LOCALE$' "$ROOT_DIR/$script"; then
@@ -85,7 +85,7 @@ test_profile_contracts() {
 }
 
 test_locale_generation "$ROOT_DIR/lib/common.sh"
-for script in optimize_amnezia_host.sh optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
+for script in optimize_vps_universal.sh optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
     test_locale_generation "$ROOT_DIR/$script"
     cp "$ROOT_DIR/$script" "$TEST_DIR/$script"
     test_locale_generation "$TEST_DIR/$script"
