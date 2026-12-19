@@ -1,6 +1,6 @@
 # План
 
-Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-10-21T06:46Z
+Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-12-19T10:34Z
 
 План — единый реестр задач и запись хода. Задачи и вехи трекера — его копия и вход для новых задач: у открытой задачи плана есть issue с ID в названии, вехой этапа и ссылкой на раздел задачи. Сначала обновляется план, затем трекер.
 
@@ -10,6 +10,7 @@
 
 1. Аудит 2026-10-20 — [веха](https://github.com/snaplyze/optimize-debian/milestone/1), выполнен 2026-10-21: все задачи DONE.
 2. Оформление и документация 2026-10-21 — [веха](https://github.com/snaplyze/optimize-debian/milestone/2), выполнен 2026-10-21 (PR #72): все задачи DONE; [очередь этапа](#очередь-этапа).
+3. Универсальный VPN-хост 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/3), открыт: задача [UNI-1](#uni-1).
 
 ## Аудит 2026-10-20
 
@@ -632,3 +633,32 @@
 - Результат: тест VPS стабилен.
 - Приемка: 40 прогонов подряд без провалов.
 - Ход: выполнено 2026-10-21 — до исправления 13 провалов из 40, после — 0 из 40.
+
+## Универсальный VPN-хост 2026-12-19
+
+Веха: [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) (открыта). Задача этапа: UNI-1.
+
+### Очередь этапа
+
+| # | ID | P | Задача | Зависит от | Статус | Issue |
+|---|---|---|---|---|---|---|
+| 1 | [UNI-1](#uni-1) | P2 | `optimize_vps_universal.sh` вместо Amnezia-профиля | — | TODO | #75 |
+
+### Задачи этапа
+
+#### UNI-1
+
+**Универсальный `optimize_vps_universal.sh` вместо Amnezia-профиля.** Новая возможность (архитектура, сеть, безопасность) · P2 — нужен один профиль чистого VPN-хоста для WireGuard, AmneziaWG/Amnezia, Xray, OpenVPN, IPsec и других сервисов; текущие скрипты привязаны к Amnezia или к dev-стеку · уверенность высокая.
+
+- Доказательство: `optimize_amnezia_host.sh` (0.3.0) привязан к Amnezia: firewall открывает Xray 443/tcp и AmneziaWG 8443/udp, фаза `bootstrap` открывает весь UDP, Docker ставится по умолчанию, swap 2 ГиБ создается всегда, `unattended-upgrades` не ставится; `optimize_vps.sh` (3.0.0) ставит Go, fnm/Node, Docker, Fish, Starship, irqbalance и cleanup-скрипты, переключает iptables на legacy, открывает в UFW только 22/80/443 tcp (UDP 51820 закрыт), на RAM < 3 ГиБ задает swap 2xRAM и `swappiness = 60`; оба задают фиксированные 10G-значения (`nf_conntrack_max = 262144`, буферы 32/64 МиБ) без привязки к RAM и роли. Другие скрипты изучены: `optimize_mini_pc.sh` и `optimize_wsl2.sh` имеют собственные разошедшиеся sysctl-блоки (mini: 32 МиБ, `netdev_max_backlog = 16384`, `somaxconn = 8192`, `swappiness = 5`; WSL2: 64 МиБ, backlog 32768, `swappiness = 1`) и UFW/iptables-legacy; `upgrade-to-debian13.sh` относится только к обновлению ОС. В `main` после `v2026.10.21.1` новых коммитов нет. В `lib/common.sh` уже есть общие помощники: локали, APT, sudoers, время, шаблоны `unattended-upgrades`, сверка `sshd -T`.
+- Влияние: для WireGuard/OpenVPN/Xray приходится вручную переписывать чужой профиль или ставить лишний dev-стек; ошибки в firewall и SSH могут отрезать доступ; Amnezia-профиль тянет лишний Docker и открытый UDP.
+- Решение: создать один файл `optimize_vps_universal.sh` (Debian 12/13, `--help`/`--version` без root, `OPTIMIZE_SOURCE_ONLY`, встроенные копии `lib/`, лог, `--yes`, флаги для неинтерактивного запуска) и удалить `optimize_amnezia_host.sh` с его руководством. Состав:
+  1. **Каркас и безопасность.** Оператор (`--user`, `--create-user`, `--ssh-port`, публичный ключ), sudo через `common_safe_write_sudoers`, SSH drop-in `00-*.conf` с `sshd -t`/`sshd -T` и откатом, предупреждение о текущей сессии, обновление APT, локали, время (`common_enable_time_sync`), `unattended-upgrades` (security-only), Fail2Ban с `backend = systemd`, опционально лимит journald; без Go, Node/fnm, Fish, Starship, irqbalance, tmpfs, udev-планировщиков, cpu governor и cleanup-скриптов.
+  2. **Ядро и сеть.** Debian 13 — штатное ядро; Debian 12 — опционально `--kernel-backports`; сторонние ядра и модифицированные BBR не используются. Модули `tcp_bbr`, `tun`, `wireguard`; `nft_tproxy` только с `--tproxy`. BBR; qdisc по флагу `--qdisc fq|fq_codel` (по умолчанию `fq`, для forwarder/gaming — `fq_codel`). Буферы адаптивно: `rmem_default/wmem_default` 262144–524288, `rmem_max/wmem_max` 16 МиБ до 4 ГиБ и 32 МиБ на 4 ГиБ+, `tcp_rmem/tcp_wmem` с тем же max, `optmem_max = 2097152`, `udp_rmem_min/udp_wmem_min = 16384`; без 64 МиБ на малых VPS и без копирования байтовых значений в `udp_mem` (там страницы). `netdev_max_backlog` 5000–16384, `somaxconn` 4096–8192, `tcp_fastopen = 3`, `tcp_slow_start_after_idle = 0`, `tcp_mtu_probing = 1`, `tcp_syncookies = 1`, `rp_filter = 2` (all/default), `tcp_tw_reuse = 1`, `tcp_fin_timeout = 15`. Conntrack: `nf_conntrack_max` 32768 до 1 ГиБ, 65536 на 1–2 ГиБ, 131072 на 4 ГиБ+, не 262144 по умолчанию; `nf_conntrack_udp_timeout = 60`, `udp_timeout_stream = 120`, `tcp_timeout_established = 1800` при NAT/forward. `ip_forward = 1` только для профилей/флага forward (WireGuard, Amnezia, OpenVPN, Docker), IPv6 forwarding только по флагу; без `vm.overcommit_memory = 1`, `kernel.pid_max = 65536`, `vm.min_free_kbytes = 65536`. GRO/GSO/TSO не выключать; RPS/XPS и `ethtool -L` — только при >1 vCPU и реальной нехватке очередей или в диагностике.
+  3. **Firewall и сервисы.** Только nftables: атомарная проверка `nft -c -f`, `/etc/nftables.conf` с бэкапом и откатом; input policy drop; loopback, established/related, ICMP/ICMPv6 (PMTU/NDP), SSH-порт и явные `--allow tcp:...`/`--allow udp:...`; пресеты `--profile wireguard|amnezia|xray|openvpn|ipsec|docker` задают только порты и модули, протоколы не устанавливают. Не использовать UFW и iptables-legacy, не открывать весь UDP. Опциональный `--docker` с предупреждением о публикации портов Docker в обход input и проверкой `docker ps`/`ss -tulpn`; Xray — TCP 443 без TPROXY по умолчанию; WireGuard — UDP 51820 и forward/NAT. Forward-политика не ломает NAT приложений: явные правила для туннельных интерфейсов или настройка приложением.
+  4. **Swap и Docker.** Swap по умолчанию не создавать; `--swap-size-gb N` (1–2 ГиБ для малых VPS) и `vm.swappiness = 10`; `--skip-swap` для совместимости с Amnezia-профилем. Docker CE только с `--docker` (vanilla, без override/daemon.json); Fish и Starship не ставить.
+  5. **Удаление Amnezia-профиля и документация.** Удалить `optimize_amnezia_host.sh` и `docs/README_AMNEZIA_HOST.md`; создать `docs/README_VPS_UNIVERSAL.md` по единой структуре; обновить `README.md`, `AGENTS.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/plan.md`, `CHANGELOG.md`; заменить `tests/test_amnezia_host_profile.sh` на `tests/test_vps_universal.sh`; обновить `test_repository_hygiene`, `test_docs_links`, `test_truncated_download`, `test_embedded_copies`, `test_root_privileges_check` и ссылки на удаленный скрипт.
+- Результат: один универсальный профиль чистого VPN-хоста; Amnezia-профиль удален; WireGuard/Amnezia/Xray/OpenVPN/IPsec разворачиваются поверх него без лишнего ПО.
+- Зависимости: нет.
+- Приемка: `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; в репозитории нет `optimize_amnezia_host.sh` и битых ссылок; тесты покрывают разбор флагов, генерацию sysctl для разного объема RAM, nftables-правила с SSH/портами/ICMP, отсутствие UFW/iptables-legacy, SSH drop-in с откатом, opt-in swap/Docker, `--help` без root; на одноразовой Debian 13 apply поднимает хост с nftables и только выбранными портами, повторный запуск идемпотентен, откат не оставляет SSH без доступа; production не затрагивается.
+- Запись: `TODO` (2026-12-19): созданы веха [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) и issue [#75](https://github.com/snaplyze/optimize-debian/issues/75); решение владельца — имя `optimize_vps_universal.sh`, `optimize_amnezia_host.sh` удалить. Следующий шаг — реализация по пунктам 1–5.
