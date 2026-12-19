@@ -1,6 +1,6 @@
 # План
 
-Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-12-19T10:34Z
+Трекер: https://github.com/snaplyze/optimize-debian/issues; сверено 2026-12-19T12:05Z
 
 План — единый реестр задач и запись хода. Задачи и вехи трекера — его копия и вход для новых задач: у открытой задачи плана есть issue с ID в названии, вехой этапа и ссылкой на раздел задачи. Сначала обновляется план, затем трекер.
 
@@ -10,7 +10,7 @@
 
 1. Аудит 2026-10-20 — [веха](https://github.com/snaplyze/optimize-debian/milestone/1), выполнен 2026-10-21: все задачи DONE.
 2. Оформление и документация 2026-10-21 — [веха](https://github.com/snaplyze/optimize-debian/milestone/2), выполнен 2026-10-21 (PR #72): все задачи DONE; [очередь этапа](#очередь-этапа).
-3. Универсальный VPN-хост 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/3), открыт: задача [UNI-1](#uni-1).
+3. Универсальный VPN-хост 2026-12-19 — [веха](https://github.com/snaplyze/optimize-debian/milestone/3), выполнен 2026-12-19 (PR #77): все задачи DONE; [очередь этапа](#очередь-этапа).
 
 ## Аудит 2026-10-20
 
@@ -636,13 +636,13 @@
 
 ## Универсальный VPN-хост 2026-12-19
 
-Веха: [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) (открыта). Задача этапа: UNI-1.
+Веха: [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) (выполнена 2026-12-19, PR #77; все задачи DONE). Задача этапа: UNI-1.
 
 ### Очередь этапа
 
 | # | ID | P | Задача | Зависит от | Статус | Issue |
 |---|---|---|---|---|---|---|
-| 1 | [UNI-1](#uni-1) | P2 | `optimize_vps_universal.sh` вместо Amnezia-профиля | — | TODO | #75 |
+| 1 | [UNI-1](#uni-1) | P2 | `optimize_vps_universal.sh` вместо Amnezia-профиля | — | DONE | #75 |
 
 ### Задачи этапа
 
@@ -661,4 +661,6 @@
 - Результат: один универсальный профиль чистого VPN-хоста; Amnezia-профиль удален; WireGuard/Amnezia/Xray/OpenVPN/IPsec разворачиваются поверх него без лишнего ПО.
 - Зависимости: нет.
 - Приемка: `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; в репозитории нет `optimize_amnezia_host.sh` и битых ссылок; тесты покрывают разбор флагов, генерацию sysctl для разного объема RAM, nftables-правила с SSH/портами/ICMP, отсутствие UFW/iptables-legacy, SSH drop-in с откатом, opt-in swap/Docker, `--help` без root; на одноразовой Debian 13 apply поднимает хост с nftables и только выбранными портами, повторный запуск идемпотентен, откат не оставляет SSH без доступа; production не затрагивается.
-- Запись: `TODO` (2026-12-19): созданы веха [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) и issue [#75](https://github.com/snaplyze/optimize-debian/issues/75); решение владельца — имя `optimize_vps_universal.sh`, `optimize_amnezia_host.sh` удалить. Следующий шаг — реализация по пунктам 1–5.
+- Запись: `DONE` (2026-12-19, PR #77): созданы веха [Универсальный VPN-хост 2026-12-19](https://github.com/snaplyze/optimize-debian/milestone/3) и issue [#75](https://github.com/snaplyze/optimize-debian/issues/75); решение владельца — имя `optimize_vps_universal.sh`, `optimize_amnezia_host.sh` удалить.
+- Ход: выполнено 2026-12-19 — добавлен `optimize_vps_universal.sh` (1.0.0, `set -Eeuo pipefail`, встроенные копии нужных функций `lib/common.sh`, лог `/var/log/vps_universal_optimization.log`, `--help`/`--version` без root, `--yes` и флаги для неинтерактивного запуска). Реализованы пункты 1–5: оператор и ключи SSH, атомарный sudoers, SSH drop-in `00-vps-universal-hardening.conf` с `sshd -t`/`sshd -T`, откатом и очисткой прежних `00/99-amnezia-host-hardening.conf`; локали, время, `unattended-upgrades` security-only, Fail2Ban `backend = systemd`, опциональный лимит journald; адаптивный sysctl (BBR, `fq`/`fq_codel`, буферы 16/32 МиБ, backlog 5000–16384, somaxconn 4096–8192, conntrack 32768–131072; `ip_forward` и conntrack timeouts только при forwarding, IPv6 forwarding только по `--forward-ipv6`, модули `tcp_bbr`/`tun`/`wireguard`, `nft_tproxy` только с `--tproxy`); только nftables (`nft -c -f` до записи `/etc/nftables.conf`, backup/откат при ошибке применения, таблица `inet vps_universal`, input `drop`, loopback, established/related, ICMP/ICMPv6, SSH и выбранные порты, `--allow tcp/udp`, профили `wireguard|amnezia|xray|openvpn|ipsec|docker`, forward policy accept и masquerade для туннельных интерфейсов); swap опционален (`--swap-size-gb`, совместимый `--skip-swap`), Docker CE vanilla только с `--docker` с закрепленным ключом и предупреждением о публикации портов; Backports kernel только с `--kernel-backports` на Debian 12. Без UFW, iptables-legacy, Fish, Starship, Go, Node.js/fnm, irqbalance, tmpfs, udev, governor и cleanup-скриптов. Удалены `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md`, `tests/test_amnezia_host_profile.sh`; добавлены `docs/README_VPS_UNIVERSAL.md`, `tests/test_vps_universal.sh`; обновлены README, AGENTS.md, CONTRIBUTING.md, docs/, шаблоны issue/PR, CHANGELOG и инфраструктурные тесты.
+- Ход (проверка): `bash -n`, `shellcheck -- *.sh lib/*.sh tests/*.sh`, все `tests/*.sh` (включая `test_embedded_copies.sh` — 172 копии в 4 скриптах, `test_truncated_download.sh`, `test_root_privileges_check.sh`, `test_docs_links.sh`), `git diff --check` — PASS. Живой прогон в одноразовом Debian 13 (trixie, 13.8) контейнере с systemd: apply `--user ops --create-user --profile wireguard --journald-limit --yes` — код 0; `sshd -T` дает `allowusers ops`, `permitrootlogin no`, `passwordauthentication no`; `nft list table inet vps_universal` открывает только SSH 22/tcp, UDP 51820, ICMP/ICMPv6, с forward/masquerade; вход по ключу и `sudo -n` работают. Повторный запуск с теми же флагами идемпотентен: SHA-256 `/etc/nftables.conf`, sysctl, `jail.local`, SSH drop-in, `modules-load.d`, `fstab` и journald совпали, новых backup Fail2Ban нет. Конфликтный `00-aaa.conf` с `PasswordAuthentication yes`: код 1 на сверке `sshd -T`, прежний drop-in восстановлен, nftables не изменен, `sshd -t` и вход по ключу работают. Смена профиля на `--profile xray --allow tcp:8443`: открыты только 22/tcp, 443/tcp, 8443/tcp, без UDP, forward и masquerade. Production-хосты не затрагивались; ограничение: swap/Docker/Backports в живом контейнере не применялись (покрыты моками和行为 тестами), arm64 и реальный внешний SSH не проверялись.
