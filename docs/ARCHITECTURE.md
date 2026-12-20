@@ -70,9 +70,9 @@ flowchart TD
 
 `optimize_vps_universal.sh`:
 
-- `#!/usr/bin/env bash`, `set -Eeuo pipefail`, `SCRIPT_VERSION="2.0.0"`, `LOG_FILE=/var/log/vps_universal_optimization.log`.
+- `#!/usr/bin/env bash`, `set -Eeuo pipefail`, `SCRIPT_VERSION="2.1.0"`, `LOG_FILE=/var/log/vps_universal_optimization.log`.
 - Подключает только `lib/common.sh` (TUI нет: параметры и профили передаются флагами). Встроенные копии `lib/` — 7 групп `if ! declare -F`: локали/шаблоны/sudoers, APT, время, временные каталоги/загрузки, ключ Docker, SSH-сверка и опциональный терминальный профиль (Fish/Starship/kitty/fontconfig/atuin, Nerd Font, закрепленные загрузки); копий Go/fnm нет.
-- Точка входа — `optimize_main()`: `parse_args` (`--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--qdisc`, `--tproxy`, `--terminal`, `--yes`, `--version`, `--help` и другие, см. [руководство](README_VPS_UNIVERSAL.md); неизвестный аргумент — код 2, `--help`/`--version` выходят до проверки root), затем проверка root (`if [[ $EUID -ne 0 ]]`) и `optimize_run_steps`: пользователь, пакеты, локали, Backports, время, терминальный профиль (только `--terminal`), unattended-upgrades, swap, Docker, sysctl, Fail2Ban, journald, SSH, nftables и сводка. Хвост такой же: guard `OPTIMIZE_SOURCE_ONLY=1`, последней строкой `optimize_main "$@"`.
+- Точка входа — `optimize_main()`: `parse_args` (`--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--qdisc`, `--tproxy`, `--terminal`, `--yes`, `--version`, `--help` и другие, см. [руководство](README_VPS_UNIVERSAL.md); неизвестный аргумент — код 2, `--help`/`--version` выходят до проверки root), затем проверка root (`if [[ $EUID -ne 0 ]]`) и `optimize_run_steps`: пользователь, пакеты, локали, Backports, время, терминальный профиль (только `--terminal`), unattended-upgrades, адаптивный swap (по умолчанию для RAM ≤ 2 GiB), Docker, sysctl, Fail2Ban, journald, SSH, nftables и сводка. Хвост такой же: guard `OPTIMIZE_SOURCE_ONLY=1`, последней строкой `optimize_main "$@"`.
 
 `upgrade-to-debian13.sh`:
 
@@ -147,7 +147,7 @@ bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'
 | `test_ssh_helpers.sh` | Сверка с `sshd -T`, распознавание прежних drop-in |
 | `test_locale_configuration.sh` | Генерация локалей `en_US`/`ru_RU` |
 | `test_tui_helpers.sh` | `lib/tui.sh` при чистом окружении |
-| `test_vps.sh`, `test_mini_pc.sh`, `test_vps_universal.sh`, `test_wsl2.sh` | Поведение шагов конкретного скрипта: лимиты, бэкапы конфигов, SSH hardening, swap, Samba, firewall; у универсального хоста — удаленный профиль, адаптивный sysctl, nftables с проверкой/откатом, opt-in swap, Docker и терминальный профиль `--terminal`; в WSL2 — ssh-agent через `/etc/profile.d/wsl2-ssh-agent.sh` и копия `wsl.conf` |
+| `test_vps.sh`, `test_mini_pc.sh`, `test_vps_universal.sh`, `test_wsl2.sh` | Поведение шагов конкретного скрипта: лимиты, бэкапы конфигов, SSH hardening, swap, Samba, firewall; у универсального хоста — удаленный профиль, адаптивный sysctl, nftables с проверкой/откатом, адаптивный swap для RAM ≤ 2 GiB, Docker и терминальный профиль `--terminal`; в WSL2 — ssh-agent через `/etc/profile.d/wsl2-ssh-agent.sh` и копия `wsl.conf` |
 | `test_upgrade_to_debian13.sh` | Аргументы, порты SSH, бэкап, манифесты и подсказки по фазам, deb822 и `.list`, права файлов, проверки SSH |
 
 Быстрый сигнал на одну правку: `bash -n <файл>` и `bash tests/<затронутый тест>.sh`. `bash -n a.sh b.sh` проверяет только `a.sh`: остальные файлы становятся его аргументами.

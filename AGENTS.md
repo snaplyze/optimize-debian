@@ -33,7 +33,7 @@ This repository is a Bash toolkit for Debian provisioning and upgrades. The main
 | Script | Target | Supported source OS |
 |---|---|---|
 | `optimize_vps.sh` | VPS (1–4 GB RAM, 10G VPN workloads, Debian Backports kernel, Noctalia LightGray terminal with Fish + Starship, Go, Node.js/fnm, Docker) | Debian 12 and 13 |
-| `optimize_vps_universal.sh` | Universal VPN host baseline (adaptive sysctl, nftables with port presets, optional swap/Docker/Backports kernel, Fail2Ban, unattended-upgrades, opt-in `--terminal` Noctalia LightGray profile) | Debian 12 and 13 |
+| `optimize_vps_universal.sh` | Universal VPN host baseline (adaptive sysctl, nftables with port presets, adaptive swap for RAM <= 2 GiB, optional Docker/Backports kernel, Fail2Ban, unattended-upgrades, opt-in `--terminal` Noctalia LightGray profile) | Debian 12 and 13 |
 | `optimize_mini_pc.sh` | Intel N5095 home/media server (Debian Backports kernel, QuickSync, Samba, Noctalia LightGray terminal with Fish + Starship, Docker) | Debian 12 and 13 |
 | `optimize_wsl2.sh` | WSL2 (systemd, Noctalia LightGray terminal with Fish + Starship, NVIDIA/CUDA, ML tuning, dev stack) | Debian 12 and 13 |
 | `upgrade-to-debian13.sh` | Guided upgrade of any server Debian installation to 13 with SSH safety checks and backups | Debian 11 or 12 only |

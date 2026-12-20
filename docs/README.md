@@ -9,7 +9,7 @@
 | Руководство | Для чего | Скрипт | Debian |
 |---|---|---|---|
 | [VPS](README_VPS.md) | VPS на 1–4 ГБ RAM: ядро из Debian Backports на Debian 12, sysctl под VPN-трафик, терминал Noctalia LightGray (Fish и Starship), Go, Node.js (fnm), Docker, SSH hardening, Fail2Ban, UFW | `optimize_vps.sh` | 12, 13 |
-| [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) | Чистый хост под любой VPN-сервис: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap, Docker и opt-in терминал Noctalia LightGray (`--terminal`) | `optimize_vps_universal.sh` | 12, 13 |
+| [Универсальный VPN-хост](README_VPS_UNIVERSAL.md) | Чистый хост под любой VPN-сервис: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, адаптивный swap на VPS с RAM до 2 GiB, Docker и opt-in терминал Noctalia LightGray (`--terminal`) | `optimize_vps_universal.sh` | 12, 13 |
 | [Mini PC](README_MINI_PC.md) | Домашний сервер на Intel N5095: ядро из Backports на Debian 12, QuickSync, Samba, терминал Noctalia LightGray (Fish и Starship), Docker | `optimize_mini_pc.sh` | 12, 13 |
 | [WSL2](README_WSL2.md) | Debian в WSL2: systemd, терминал Noctalia LightGray (Fish и Starship), NVIDIA/CUDA, настройка под ML, стек разработчика | `optimize_wsl2.sh` | 12, 13 |
 | [Обновление до Debian 13](README_UPGRADE.md) | Обновление серверной установки Debian 11 или 12 до 13 с бэкапом и проверками SSH | `upgrade-to-debian13.sh` | 11 или 12 → 13 |

@@ -5,7 +5,7 @@ set -Eeuo pipefail
 export LC_ALL=C
 export LANG=C
 
-SCRIPT_VERSION="2.0.0"
+SCRIPT_VERSION="2.1.0"
 LOG_FILE="/var/log/vps_universal_optimization.log"
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 SCRIPT_PATH="$(readlink -f "$SCRIPT_SOURCE" 2>/dev/null || printf '%s' "$SCRIPT_SOURCE")"
@@ -1892,6 +1892,7 @@ SSH_LEGACY_HARDENING_DROPINS=(
 SYSCTL_CONF_FILE="/etc/sysctl.d/99-vps-universal.conf"
 MODULES_LOAD_FILE="/etc/modules-load.d/99-vps-universal.conf"
 SWAPFILE_PATH="/swapfile"
+MEMINFO_FILE="/proc/meminfo"
 FAIL2BAN_JAIL_FILE="/etc/fail2ban/jail.local"
 FSTAB_FILE="/etc/fstab"
 NFTABLES_CONF="/etc/nftables.conf"
@@ -1907,6 +1908,8 @@ CREATE_USER=false
 SKIP_SWAP=false
 SWAP_SIZE_GB=0
 SWAP_SIZE_SET=false
+SWAP_POLICY_MODE="skip"
+SWAP_POLICY_SIZE_GB=0
 INSTALL_DOCKER=false
 INSTALL_KERNEL_BACKPORTS=false
 INSTALL_JOURNALD_LIMIT=false
@@ -2023,7 +2026,8 @@ Usage: sudo bash optimize_vps_universal.sh
 Version: ${SCRIPT_VERSION}
 
 Universal clean Debian 12/13 VPN host baseline: operator, SSH hardening, unattended-upgrades,
-Fail2Ban, adaptive sysctl (BBR + qdisc), nftables firewall, optional swap and Docker CE.
+Fail2Ban, adaptive sysctl (BBR + qdisc), nftables firewall, adaptive swap for RAM <= 2 GiB, and
+optional Docker CE.
 By default it does not install or configure VPN protocols (WireGuard, Xray, OpenVPN, IPsec),
 a development stack, shell prompt customization, or maintenance helper scripts; pass
 --terminal to enable the Noctalia LightGray terminal profile (Fish, Starship, fonts, configs).
@@ -2047,8 +2051,9 @@ Options:
   --tproxy                      Load nft_tproxy for manual TPROXY setups
   --qdisc <fq|fq_codel>         Queue discipline for BBR (default: fq)
   --kernel-backports            Debian 12: install kernel and headers from bookworm-backports
-  --swap-size-gb <N>            Create /swapfile of N GiB (default: no swap)
-  --skip-swap                   Do not create swap (compatibility flag)
+  --swap-size-gb <N>            Create /swapfile of N GiB (overrides the automatic policy)
+  --skip-swap                   Do not create swap (compatibility alias for --no-swap)
+  --no-swap                     Do not create swap
   --docker                      Install vanilla Docker CE and add the operator to docker group
   --journald-limit              Limit the systemd journal to 500M
   --terminal                    Install Fish + Starship and the Noctalia LightGray terminal profile
@@ -2057,7 +2062,9 @@ Options:
   --help, -h                    Show this help and exit
 
 Without --profile or --allow only the SSH port is opened. Profiles define ports and forwarding
-only; the VPN service itself is installed and configured separately.
+only; the VPN service itself is installed and configured separately. By default /swapfile is
+created only on hosts with RAM <= 2 GiB (1 GiB at <= 1 GiB, 2 GiB at 1-2 GiB); use
+--swap-size-gb N to create it explicitly or --no-swap/--skip-swap to disable it.
 USAGE
 }
 
@@ -2277,7 +2284,7 @@ parse_args() {
             SWAP_SIZE_SET=true
             shift 2
             ;;
-        --skip-swap)
+        --skip-swap | --no-swap)
             SKIP_SWAP=true
             shift
             ;;
@@ -2356,15 +2363,58 @@ resolve_target_user() {
     exit 1
 }
 
+# resolve_swap_policy: SWAP_POLICY_MODE is skip, auto or explicit; SWAP_POLICY_SIZE_GB is the
+# chosen size. Explicit --swap-size-gb overrides the automatic policy; --skip-swap/--no-swap win.
+# Automatic policy: RAM <= 1 GiB -> 1 GiB, 1 GiB < RAM <= 2 GiB -> 2 GiB, RAM > 2 GiB -> no swap.
+resolve_swap_policy() {
+    local total_ram_kb=""
+
+    SWAP_POLICY_MODE="skip"
+    SWAP_POLICY_SIZE_GB=0
+    if $SKIP_SWAP; then
+        return 0
+    fi
+    if $SWAP_SIZE_SET; then
+        SWAP_POLICY_MODE="explicit"
+        SWAP_POLICY_SIZE_GB="$SWAP_SIZE_GB"
+        return 0
+    fi
+
+    SWAP_POLICY_MODE="auto"
+    total_ram_kb="$(awk '/^MemTotal:/ { print $2; exit }' "$MEMINFO_FILE" 2>/dev/null || true)"
+    if ! [[ "$total_ram_kb" =~ ^[0-9]+$ ]] || [ "$total_ram_kb" -le 0 ]; then
+        SWAP_POLICY_SIZE_GB=0
+    elif [ "$total_ram_kb" -le 1048576 ]; then
+        SWAP_POLICY_SIZE_GB=1
+    elif [ "$total_ram_kb" -le 2097152 ]; then
+        SWAP_POLICY_SIZE_GB=2
+    else
+        SWAP_POLICY_SIZE_GB=0
+    fi
+}
+
+rollback_swapfile() {
+    if swapoff "$SWAPFILE_PATH" >/dev/null 2>&1; then
+        rm -f "$SWAPFILE_PATH"
+    else
+        warn "Could not turn off ${SWAPFILE_PATH}; leaving it in place"
+    fi
+}
+
 confirm_execution() {
-    local swap_text="no"
+    local swap_text
 
     if $ASSUME_YES; then
         return 0
     fi
 
-    if ! $SKIP_SWAP && [ "$SWAP_SIZE_GB" -gt 0 ]; then
-        swap_text="${SWAP_SIZE_GB} GiB"
+    resolve_swap_policy
+    if [ "$SWAP_POLICY_SIZE_GB" -gt 0 ]; then
+        swap_text="${SWAP_POLICY_SIZE_GB} GiB (${SWAP_POLICY_MODE})"
+    elif [ "$SWAP_POLICY_MODE" = "skip" ]; then
+        swap_text="no (disabled by flag)"
+    else
+        swap_text="no (auto policy: RAM > 2 GiB or unknown)"
     fi
 
     printf '\nTarget user: %s\n' "$TARGET_USER"
@@ -2668,48 +2718,125 @@ JOURNALD_EOF
 }
 
 configure_swap() {
-    local swap_size_mib
+    local swap_size_mib swap_size_kb swap_tenth swap_margin required_kb
+    local active_swap df_output available_kb fstab_tmp fstab_dir fstab_changed=0
 
     section "Swap baseline"
 
-    if $SKIP_SWAP; then
-        info "Skipping swap creation by request"
+    resolve_swap_policy
+    if [ "$SWAP_POLICY_SIZE_GB" -eq 0 ]; then
+        if [ "$SWAP_POLICY_MODE" = "skip" ]; then
+            info "Skipping swap creation by request"
+        else
+            info "Auto swap policy: no swap for RAM > 2 GiB or unknown RAM (pass --swap-size-gb N to create one)"
+        fi
         return 0
     fi
 
-    if [ "${SWAP_SIZE_GB:-0}" -eq 0 ]; then
-        info "Swap creation is disabled by default; pass --swap-size-gb N to create /swapfile"
-        return 0
-    fi
-
-    if swapon --show --noheadings 2>/dev/null | grep -q .; then
+    active_swap="$(swapon --show --noheadings 2>/dev/null || true)"
+    if [ -n "$active_swap" ]; then
         log "Active swap already detected; leaving existing swap in place"
         return 0
     fi
 
-    if [ -e "$SWAPFILE_PATH" ]; then
+    if [ -L "$SWAPFILE_PATH" ] || { [ -e "$SWAPFILE_PATH" ] && [ ! -f "$SWAPFILE_PATH" ]; }; then
+        error "${SWAPFILE_PATH} exists but is not a regular file; refusing to touch it"
+        return 1
+    fi
+    if [ -f "$SWAPFILE_PATH" ]; then
         warn "${SWAPFILE_PATH} already exists but no active swap was detected; leaving it unchanged to avoid clobbering data"
-        warn "Review ${SWAPFILE_PATH} manually if you still want a ${SWAP_SIZE_GB}G swapfile"
         return 0
     fi
 
-    swap_size_mib=$((SWAP_SIZE_GB * 1024))
-    progress "Creating ${SWAP_SIZE_GB}G swapfile at ${SWAPFILE_PATH}"
-    if command -v fallocate >/dev/null 2>&1; then
-        fallocate -l "${SWAP_SIZE_GB}G" "$SWAPFILE_PATH"
+    swap_size_kb=$((SWAP_POLICY_SIZE_GB * 1024 * 1024))
+    swap_tenth=$((swap_size_kb / 10))
+    swap_margin=$swap_tenth
+    [ "$swap_margin" -ge 262144 ] || swap_margin=262144
+    required_kb=$((swap_size_kb + swap_margin))
+    [ "$required_kb" -ge 524288 ] || required_kb=524288
+    df_output="$(df -Pk -- "$(dirname "$SWAPFILE_PATH")" 2>/dev/null || true)"
+    available_kb="$(awk 'NR == 2 { print $4 }' <<<"$df_output")"
+    if ! [[ "$available_kb" =~ ^[0-9]+$ ]] || [ "$available_kb" -lt "$required_kb" ]; then
+        if [ "$SWAP_POLICY_MODE" = "explicit" ]; then
+            error "Not enough free space for ${SWAPFILE_PATH}: need ${required_kb} KiB, available ${available_kb:-unknown} KiB"
+            return 1
+        fi
+        warn "Not enough free space for ${SWAP_POLICY_SIZE_GB}G swapfile (need ${required_kb} KiB, available ${available_kb:-unknown} KiB); skipping auto swap"
+        return 0
+    fi
+
+    swap_size_mib=$((SWAP_POLICY_SIZE_GB * 1024))
+    progress "Creating ${SWAP_POLICY_SIZE_GB}G swapfile at ${SWAPFILE_PATH}"
+    if ! (umask 077 && fallocate -l "${SWAP_POLICY_SIZE_GB}G" "$SWAPFILE_PATH" 2>/dev/null); then
+        rm -f "$SWAPFILE_PATH"
+        if ! (umask 077 && dd if=/dev/zero of="$SWAPFILE_PATH" bs=1M count="$swap_size_mib" status=progress); then
+            rm -f "$SWAPFILE_PATH"
+            error "Could not create ${SWAPFILE_PATH}"
+            return 1
+        fi
+    fi
+    if ! chmod 600 "$SWAPFILE_PATH"; then
+        rm -f "$SWAPFILE_PATH"
+        error "Could not set permissions on ${SWAPFILE_PATH}"
+        return 1
+    fi
+    if ! mkswap "$SWAPFILE_PATH" >/dev/null; then
+        rm -f "$SWAPFILE_PATH"
+        error "Could not format ${SWAPFILE_PATH}"
+        return 1
+    fi
+    if ! swapon "$SWAPFILE_PATH"; then
+        rm -f "$SWAPFILE_PATH"
+        error "Could not enable ${SWAPFILE_PATH}"
+        return 1
+    fi
+
+    fstab_dir="$(dirname "$FSTAB_FILE")"
+    if ! fstab_tmp="$(mktemp "$fstab_dir/.fstab.XXXXXX")"; then
+        rollback_swapfile
+        error "Could not allocate a temporary /etc/fstab file"
+        return 1
+    fi
+    if [ -f "$FSTAB_FILE" ]; then
+        if ! cat "$FSTAB_FILE" >"$fstab_tmp"; then
+            rm -f "$fstab_tmp"
+            rollback_swapfile
+            error "Could not read ${FSTAB_FILE}"
+            return 1
+        fi
+        chmod --reference="$FSTAB_FILE" "$fstab_tmp" 2>/dev/null || true
+        chown --reference="$FSTAB_FILE" "$fstab_tmp" 2>/dev/null || true
     else
-        dd if=/dev/zero of="$SWAPFILE_PATH" bs=1M count="${swap_size_mib}" status=progress
+        chmod 644 "$fstab_tmp" 2>/dev/null || true
     fi
-
-    chmod 600 "$SWAPFILE_PATH"
-    mkswap "$SWAPFILE_PATH" >/dev/null
-    swapon "$SWAPFILE_PATH"
-
-    if ! grep -qE "^[[:space:]]*${SWAPFILE_PATH}[[:space:]]+none[[:space:]]+swap[[:space:]]" "$FSTAB_FILE"; then
-        printf '%s none swap sw 0 0\n' "$SWAPFILE_PATH" >>"$FSTAB_FILE"
+    if ! grep -qE "^[[:space:]]*${SWAPFILE_PATH}[[:space:]]+[^[:space:]]+[[:space:]]+swap([[:space:]]|$)" "$fstab_tmp"; then
+        if [ -s "$fstab_tmp" ] && [ -n "$(tail -c 1 "$fstab_tmp")" ]; then
+            if ! printf '\n' >>"$fstab_tmp"; then
+                rm -f "$fstab_tmp"
+                rollback_swapfile
+                error "Could not update ${FSTAB_FILE}"
+                return 1
+            fi
+        fi
+        if ! printf '%s none swap sw 0 0\n' "$SWAPFILE_PATH" >>"$fstab_tmp"; then
+            rm -f "$fstab_tmp"
+            rollback_swapfile
+            error "Could not update ${FSTAB_FILE}"
+            return 1
+        fi
+        fstab_changed=1
     fi
-
-    log "Swapfile enabled (${SWAP_SIZE_GB}G)"
+    if [ "$fstab_changed" -eq 1 ]; then
+        if ! mv -fT "$fstab_tmp" "$FSTAB_FILE"; then
+            rm -f "$fstab_tmp"
+            rollback_swapfile
+            error "Could not write ${FSTAB_FILE}"
+            return 1
+        fi
+    else
+        rm -f "$fstab_tmp"
+    fi
+    log "Swapfile enabled (${SWAP_POLICY_SIZE_GB}G, ${SWAP_POLICY_MODE})"
 }
 
 install_docker_ce() {
@@ -3318,10 +3445,13 @@ print_summary() {
     log "IPv4 forwarding/NAT: ${FORWARD}"
     log "IPv6 forwarding: ${FORWARD_IPV6}"
     log "qdisc / congestion control: ${QDISC} / bbr"
-    if $SKIP_SWAP || [ "$SWAP_SIZE_GB" -eq 0 ]; then
-        log "Swap target: not created"
+    resolve_swap_policy
+    if [ "$SWAP_POLICY_SIZE_GB" -gt 0 ]; then
+        log "Swap target: ${SWAP_POLICY_SIZE_GB}G (${SWAP_POLICY_MODE})"
+    elif [ "$SWAP_POLICY_MODE" = "skip" ]; then
+        log "Swap target: not created (disabled by flag)"
     else
-        log "Swap target: ${SWAP_SIZE_GB}G"
+        log "Swap target: not created (auto policy: RAM > 2 GiB or unknown; use --swap-size-gb N to override)"
     fi
     log "Docker CE: ${INSTALL_DOCKER}"
     log "Backports kernel: ${INSTALL_KERNEL_BACKPORTS}"

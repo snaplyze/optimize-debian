@@ -21,7 +21,7 @@ Bash-скрипты, которые настраивают чистую Debian 1
 | Скрипт | Для чего | Debian | Версия скрипта | Руководство |
 |---|---|---|---|---|
 | `optimize_vps.sh` | VPN-сервер на VPS с 1–4 GB RAM: ядро Debian Backports, sysctl под 10 Гбит/с, терминал Noctalia LightGray (Fish + Starship), Go, Node.js/fnm, Docker, закалка SSH, Fail2Ban, UFW | 12, 13 | 3.1.0 | [руководство](docs/README_VPS.md) |
-| `optimize_vps_universal.sh` | Универсальный VPN-хост: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, opt-in swap, Docker и терминал Noctalia LightGray (`--terminal`) | 12, 13 | 2.0.0 | [руководство](docs/README_VPS_UNIVERSAL.md) |
+| `optimize_vps_universal.sh` | Универсальный VPN-хост: nftables и профили портов, адаптивный sysctl, Fail2Ban, unattended-upgrades, адаптивный swap на VPS с RAM до 2 GiB, Docker и терминал Noctalia LightGray (`--terminal`) | 12, 13 | 2.1.0 | [руководство](docs/README_VPS_UNIVERSAL.md) |
 | `optimize_mini_pc.sh` | Домашний и медиасервер на Intel N5095: ядро Debian Backports, Intel QuickSync, Samba, Docker, терминал Noctalia LightGray (Fish + Starship) | 12, 13 | 2.1.0 | [руководство](docs/README_MINI_PC.md) |
 | `optimize_wsl2.sh` | WSL2 для разработки и ML: systemd в `wsl.conf`, терминал Noctalia LightGray (Fish + Starship), Go, Node.js/fnm, Docker, NVIDIA Container Toolkit и CUDA | 12, 13 | 4.2.0 | [руководство](docs/README_WSL2.md) |
 | `upgrade-to-debian13.sh` | Обновление серверной Debian до 13 с бэкапом и проверкой SSH после каждого шага; не для WSL2 | 11, 12 | 2.0.3 | [руководство](docs/README_UPGRADE.md) |
@@ -75,9 +75,10 @@ sudo ./optimize_vps_universal.sh --profile wireguard --yes
 sudo ./optimize_vps_universal.sh --user "$OPERATOR" --create-user \
   --ssh-public-key 'ssh-ed25519 AAAA... your-key' --yes
 
-# Docker CE только по флагу --docker; swap по умолчанию не создается
+# Docker CE только по флагу --docker; swap по умолчанию создается на VPS с RAM до 2 GiB
 sudo ./optimize_vps_universal.sh --docker --yes
 sudo ./optimize_vps_universal.sh --swap-size-gb 2 --yes
+sudo ./optimize_vps_universal.sh --no-swap --yes
 
 # Другие профили и порты: xray, openvpn, ipsec, docker, --allow tcp:PORT/udp:PORT
 sudo ./optimize_vps_universal.sh --profile xray --tproxy --yes
@@ -166,7 +167,7 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 | Firewall | UFW | nftables, input drop | UFW | — |
 | Профили портов и forward/NAT | — | ✅ | — | — |
 | Модуль `nft_tproxy` по флагу | — | ✅ `--tproxy` | — | — |
-| Swap-файл | по RAM | только `--swap-size-gb` | 4 GB при 12 GB+ RAM | — |
+| Swap-файл | по RAM | 1–2 GiB при RAM ≤ 2 GiB (авто); `--swap-size-gb` / `--no-swap` | 4 GB при 12 GB+ RAM | — |
 | Синхронизация времени (существующий NTP или `systemd-timesyncd`) | ✅ | ✅ | ✅ | — |
 | Локали `en_US.UTF-8` + `ru_RU.UTF-8` | ✅ | ✅ | ✅ | ✅ |
 | Автообновления безопасности (`unattended-upgrades`) | ✅ | ✅ | ✅ | ✅ |
@@ -178,6 +179,8 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 | Intel QuickSync (`intel-media-va-driver-non-free`, `vainfo`) | — | — | ✅ | — |
 | Samba (`server min protocol = SMB2`) | — | — | ✅ по выбору | — |
 | Служебные скрипты (monitor, cleanup; info — VPS и Mini PC, backup — WSL2) | ✅ | — | ✅ | ✅ |
+
+В `optimize_vps_universal.sh` swap по умолчанию создается только на VPS с RAM до 2 GiB: 1 GiB при RAM до 1 GiB и 2 GiB при RAM 1–2 GiB; на больших хостах и при неизвестном размере RAM swap не создается. Активный swap и существующий `/swapfile` не перезаписываются, `--swap-size-gb N` задает размер явно, `--skip-swap` и `--no-swap` отключают создание. Это страховка от OOM на малых VPS, а не ускоритель.
 
 Терминальный профиль общий для всех скриптов: Starship рендерится статически из конфигурации Noctalia LightGray (без `starship preset` во время запуска), Fish получает интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv` и сокращения Noctalia, а в `~/.config` пишутся `starship.toml`, `fish/config.fish`, `kitty/kitty.conf`, `kitty/themes/noctalia.conf`, `fontconfig/fonts.conf` и `atuin/config.toml` для root и целевого пользователя (или нового пользователя). Чужие файлы перед заменой копируются в `<файл>.backup.<время>.<суффикс>`, одинаковые не переписываются. Шрифт JetBrainsMono Nerd Font 3.5.1 ставится из закрепленного архива с проверкой SHA-256 в `/usr/local/share/fonts/JetBrainsMonoNerd`; пакет `fonts-jetbrains-mono` и доступные в выпуске Debian утилиты (`zoxide`, `direnv`, `duf`; на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`) ставятся через APT. Конфиги kitty создаются всегда, даже если сам эмулятор терминала не установлен: `apt-get install kitty` подключит их без дополнительной настройки.
 

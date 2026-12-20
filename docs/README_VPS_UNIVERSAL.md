@@ -2,14 +2,14 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-`optimize_vps_universal.sh` готовит чистый Debian 12/13 VPS как универсальный хост для любого VPN-сервиса: WireGuard, Xray/VLESS/REALITY, OpenVPN, IPsec и других. Скрипт настраивает только базу: пользователя-оператора, SSH, Fail2Ban, автоматические обновления безопасности, адаптивный сетевой стек, nftables и по желанию swap, Docker CE, ядро из Backports, лимит journald и модуль `nft_tproxy`. Сами VPN-протоколы, контейнеры и правила маршрутизации приложений он не ставит. По флагу `--terminal` дополнительно ставится терминальный профиль Noctalia LightGray: Fish + Starship, JetBrainsMono Nerd Font и конфиги kitty/fontconfig/atuin. Руководство для администратора, который запускает скрипт от root на целевой машине.
+`optimize_vps_universal.sh` готовит чистый Debian 12/13 VPS как универсальный хост для любого VPN-сервиса: WireGuard, Xray/VLESS/REALITY, OpenVPN, IPsec и других. Скрипт настраивает только базу: пользователя-оператора, SSH, Fail2Ban, автоматические обновления безопасности, адаптивный сетевой стек, nftables, адаптивный swap для VPS с RAM до 2 GiB, Docker CE по флагу, ядро из Backports, лимит journald и модуль `nft_tproxy`. Сами VPN-протоколы, контейнеры и правила маршрутизации приложений он не ставит. По флагу `--terminal` дополнительно ставится терминальный профиль Noctalia LightGray: Fish + Starship, JetBrainsMono Nerd Font и конфиги kitty/fontconfig/atuin. Руководство для администратора, который запускает скрипт от root на целевой машине.
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_vps_universal.sh` | `2.0.0` (`SCRIPT_VERSION`) | 12 (bookworm), 13 (trixie) | root: через `sudo` от обычного пользователя или root с `--user` | `/var/log/vps_universal_optimization.log` |
+| `optimize_vps_universal.sh` | `2.1.0` (`SCRIPT_VERSION`) | 12 (bookworm), 13 (trixie) | root: через `sudo` от обычного пользователя или root с `--user` | `/var/log/vps_universal_optimization.log` |
 
 > [!WARNING]
-> Скрипт обновляет пакеты, создает пользователя и выдает ему sudo без пароля, закрывает вход по SSH для всех остальных учетных записей и для root, переписывает sysctl, `/etc/nftables.conf` и конфигурацию Fail2Ban, включает nftables, при флагах создает swap, ставит Docker или настраивает терминальный профиль. Запускайте его только на целевой машине, не на рабочей станции. Перед запуском сделайте снимок VPS: единого отката нет, порядок ручного отката — в разделе [Повторный запуск и откат](#повторный-запуск-и-откат).
+> Скрипт обновляет пакеты, создает пользователя и выдает ему sudo без пароля, закрывает вход по SSH для всех остальных учетных записей и для root, переписывает sysctl, `/etc/nftables.conf` и конфигурацию Fail2Ban, включает nftables, создает `/swapfile` на VPS с RAM до 2 GiB (если активного swap еще нет), по флагам ставит Docker или настраивает терминальный профиль. Запускайте его только на целевой машине, не на рабочей станции. Перед запуском сделайте снимок VPS: единого отката нет, порядок ручного отката — в разделе [Повторный запуск и откат](#повторный-запуск-и-откат).
 
 ## Содержание
 
@@ -36,7 +36,7 @@
 - сетевой стек, адаптированный к объему RAM: BBR, `fq` или `fq_codel`, буферы 16–32 МиБ вместо фиксированных 64 МиБ, conntrack 32768–131072, loose `rp_filter = 2`;
 - firewall только на nftables: input `drop`, loopback, established/related, ICMP/ICMPv6 для PMTU и NDP, SSH и только выбранные порты;
 - явные профили `wireguard`, `xray`, `openvpn`, `ipsec`, `docker`, которые задают только порты, ESP и forwarding/NAT, но не устанавливают сам сервис;
-- swap не создается по умолчанию; `--swap-size-gb N` создает `/swapfile` явно, `--skip-swap` отменяет создание swap;
+- адаптивный swap по умолчанию: `/swapfile` 1 GiB при RAM до 1 GiB, 2 GiB при RAM 1–2 GiB, без swap при RAM больше 2 GiB; создается, только если активного swap нет и `/swapfile` еще не существует; `--swap-size-gb N` задает размер явно, `--skip-swap` и `--no-swap` отключают создание; `vm.swappiness = 10` — страховка от OOM на малых VPS;
 - vanilla Docker CE только с `--docker`, без `/etc/docker/daemon.json` и systemd override;
 - ядро из Debian Backports только по `--kernel-backports` на Debian 12, без сторонних ядер и патчей BBR;
 - локали `en_US.UTF-8` и `ru_RU.UTF-8` для SSH-клиентов с сохранением системного языка;
@@ -53,6 +53,7 @@
 - У целевого пользователя должен быть рабочий ключ SSH: `authorized_keys` с ключом (`ssh-*`, `ecdsa-*`, `sk-*`) или флаги `--ssh-public-key`/`--ssh-public-key-file`. Без ключа скрипт останавливается до закалки SSH. Для нового пользователя нужен `--create-user` и источник ключей.
 - systemd. Без systemd смена `--ssh-port` отклоняется до изменений; остальные шаги применяются, но перезапуск служб и включение `nftables.service` остаются ручными.
 - `nft` из пакета `nftables`: скрипт проверяет конфигурацию `nft -c -f` до записи `/etc/nftables.conf` и применяет ее `nft -f`.
+- Свободное место на файловой системе `/` для автоматического swap: около 1,25 GiB при RAM до 1 GiB и 2,25 GiB при RAM 1–2 GiB (размер swap + 10% или 256 MiB, минимум 512 MiB). Если места меньше, авто-режим пропускает создание с предупреждением, явный `--swap-size-gb` завершается ошибкой.
 - Интернет к `deb.debian.org` и для `--docker` к `download.docker.com`.
 - Для `--kernel-backports` на Debian 12 нужна перезагрузка после установки ядра. На Debian 13 шаг пропускается.
 - Для `--terminal` нужен доступ к `deb.debian.org` и `github.com` (Starship на Debian 12, архив JetBrainsMono Nerd Font 3.5.1, закрепленный по SHA-256).
@@ -120,8 +121,11 @@ sudo ./optimize_vps_universal.sh --profile ipsec --yes
 # Docker CE (vanilla) и forwarding для контейнеров
 sudo ./optimize_vps_universal.sh --docker --yes
 
-# Swap 2 GiB (по умолчанию swap не создается)
+# Swap явно 2 GiB (по умолчанию создается только на VPS с RAM до 2 GiB)
 sudo ./optimize_vps_universal.sh --swap-size-gb 2 --yes
+
+# Не создавать swap даже на малом VPS
+sudo ./optimize_vps_universal.sh --skip-swap --yes
 
 # Ядро из Debian Backports на Debian 12
 sudo ./optimize_vps_universal.sh --kernel-backports --yes
@@ -170,13 +174,14 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 | `--tproxy` | — | выключено | Добавить `nft_tproxy` в `modules-load.d` и загрузить модуль; правила TPROXY не создаются. |
 | `--qdisc <fq\|fq_codel>` | `fq` или `fq_codel` | `fq` | Значение `net.core.default_qdisc` для BBR. |
 | `--kernel-backports` | — | выключено | На Debian 12 подключить `bookworm-backports` и поставить `linux-image-<arch>` и `linux-headers-<arch>`; на Debian 13 пропускается. |
-| `--swap-size-gb <N>` | целое > 0 | не создается | Создать `/swapfile` размером N GiB и строку в `/etc/fstab`, если активного swap еще нет. |
-| `--skip-swap` | — | выключено | Не создавать swap; отменяет и явный `--swap-size-gb`. |
+| `--swap-size-gb <N>` | целое > 0 | авто | Создать `/swapfile` размером N GiB и строку в `/etc/fstab`, если активного swap еще нет; переопределяет авто-политику. При нехватке места — ошибка. |
+| `--skip-swap` | — | выключено | Не создавать swap; отменяет авто-политику и явный `--swap-size-gb` (синоним `--no-swap`). |
+| `--no-swap` | — | выключено | То же, что `--skip-swap`: полностью отключить создание swap. |
 | `--docker` | — | выключено | Поставить vanilla Docker CE из официального репозитория с закрепленным ключом и добавить оператора в группу `docker`; включает forwarding. |
 | `--journald-limit` | — | выключено | Ограничить systemd journal 500M (`SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`) и перезапустить `systemd-journald`. |
 | `--terminal` | — | выключено | Установить Fish + Starship, JetBrainsMono Nerd Font 3.5.1 и доступные утилиты, записать терминальный профиль Noctalia LightGray (Starship, kitty, fontconfig, atuin, Fish и Bash) для root и оператора. |
 | `--yes` | — | выключено | Не задавать вопрос подтверждения и не останавливаться на предупреждении о смене пользователя. |
-| `--version` | — | — | Напечатать `optimize_vps_universal.sh 2.0.0` и выйти с кодом 0 без root. |
+| `--version` | — | — | Напечатать `optimize_vps_universal.sh 2.1.0` и выйти с кодом 0 без root. |
 | `--help`, `-h` | — | — | Показать справку и выйти с кодом 0 без root. |
 
 Неизвестный аргумент — `Unknown argument: ...`, справка в stderr и код 2. Все проверки значений (порты, размер swap, qdisc, профиль, файл ключа, `root` как `--user`) выполняются до проверки root и до любых изменений.
@@ -208,7 +213,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 7. **Синхронизация времени.** `common_enable_time_sync`: оставляет установленный `chrony`, `ntpsec`, `ntp`, `openntpd` или `systemd-timesyncd`, при отсутствии ставит `systemd-timesyncd`, затем `timedatectl set-ntp true`. Ошибка шага не останавливает скрипт.
 8. **Терминальный профиль Noctalia LightGray** (только `--terminal`). Ставит `fish`, `git`, `curl`, `fontconfig`, `fonts-jetbrains-mono`, `xz-utils`, Starship (пакет Debian на Debian 13 или закрепленный релиз 1.28.0 с SHA-256), JetBrainsMono Nerd Font 3.5.1 из закрепленного архива в `/usr/local/share/fonts/JetBrainsMonoNerd` с `fc-cache` и доступные утилиты `zoxide`, `direnv`, `eza`, `git-delta`, `lazygit`, `atuin`, `duf`. Для root и оператора пишется общий терминальный профиль: `~/.config/starship.toml` (статический конфиг с `palette = "noctalia"`, `add_newline = false`), `~/.config/fish/config.fish` (профиль `vps`, интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv`), `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml` и `~/.bashrc` с переходом в Fish. Чужие файлы сохраняются в `*.backup.<время>.<суффикс>`, одинаковые не переписываются.
 9. **Автообновления.** `/etc/apt/apt.conf.d/50unattended-upgrades` из общего шаблона: только `${distro_id}:${distro_codename}-security`, удаление неиспользуемых ядер/зависимостей, без автоматической перезагрузки. `/etc/apt/apt.conf.d/20auto-upgrades`: ежедневные списки и обновления, `AutocleanInterval 7`. Служба включается, если доступна systemd.
-10. **Swap.** По умолчанию не создается. С `--skip-swap` пропускается. С `--swap-size-gb N`: если активный swap уже есть — не трогается; если `/swapfile` существует, но не активен — не перезаписывается; иначе `fallocate -l NG` (или `dd`), `chmod 600`, `mkswap`, `swapon` и одна строка `/swapfile none swap sw 0 0` в `/etc/fstab`.
+10. **Swap.** Адаптивная политика по умолчанию: 1 GiB при `MemTotal` до 1 GiB, 2 GiB при 1–2 GiB; при RAM больше 2 GiB (или если размер RAM неизвестен) swap не создается. `--swap-size-gb N` задает размер явно и переопределяет политику; `--skip-swap` и `--no-swap` отключают создание. Если активный swap уже есть, он не трогается. Существующий неактивный `/swapfile` пропускается с предупреждением, а каталог или символическая ссылка на месте `/swapfile` отклоняются. Перед созданием проверяется свободное место (`размер + max(10%, 256 MiB)`, не меньше 512 MiB): в авто-режиме при нехватке места шаг пропускается с предупреждением, при явном размере — ошибка. Создание транзакционное: `umask 077` и `fallocate -l NG` (при сбое — `dd`), `chmod 600`, `mkswap`, `swapon`, затем атомарная запись одной строки `/swapfile none swap sw 0 0` в `/etc/fstab`; при сбое `mkswap`, `swapon` или записи fstab созданный файл удаляется, `swapoff` откатывает активацию, прежний fstab сохраняется. `vm.swappiness = 10` задается в sysctl. Swap — страховка от OOM на малых VPS при обновлениях и нагрузке, а не ускоритель.
 11. **Docker CE** (только `--docker`). Ключ скачивается заново и принимается только с закрепленным отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` в `/etc/apt/keyrings/docker.gpg`; при отказе шаг останавливается, репозиторий не добавляется. Источник deb822 `/etc/apt/sources.list.d/docker.sources`, пакеты `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`. Включаются `docker.service`/`docker.socket`, создается группа `docker`, оператор добавляется в нее. `daemon.json` и systemd override не пишутся. В конце скрипт предупреждает, что Docker публикует порты своими правилами в обход input, и проверяет `docker ps` и `ss -tulpn` (если команды доступны).
 12. **Модули и sysctl.** `/etc/modules-load.d/99-vps-universal.conf`: `tcp_bbr`, `tun`, `wireguard`; с `--tproxy` дополнительно `nft_tproxy`. Модули загружаются через `modprobe`. `/etc/sysctl.d/99-vps-universal.conf` применяется `sysctl -e -p`. Значения зависят от `MemTotal`:
 
@@ -254,7 +259,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 | `/etc/fail2ban/jail.local`, `jail.local.backup.*` | джейл `sshd` с `backend = systemd`; копия при отличии | вернуть `.backup.*` или удалить, `systemctl restart fail2ban` |
 | `/etc/apt/apt.conf.d/50unattended-upgrades`, `20auto-upgrades` | автообновления только безопасности, без автоперезагрузки | удалить файлы или `apt-get purge unattended-upgrades` |
 | `/etc/systemd/journald.conf.d/00-journal-size.conf` | лимиты journald (только `--journald-limit`) | удалить, `systemctl restart systemd-journald` |
-| `/swapfile`, строка в `/etc/fstab` | swap-файл N GiB (только `--swap-size-gb`) | `swapoff /swapfile`, удалить строку из `/etc/fstab`, `rm /swapfile` |
+| `/swapfile`, строка в `/etc/fstab` | swap-файл 1–2 GiB (авто на VPS с RAM до 2 GiB) или N GiB (`--swap-size-gb`) | `swapoff /swapfile`, удалить строку из `/etc/fstab`, `rm /swapfile` |
 | `/etc/apt/keyrings/docker.gpg`, `/etc/apt/sources.list.d/docker.sources` | ключ Docker с закрепленным отпечатком, источник deb822 (только `--docker`) | `rm` обоих, `apt-get update`; пакеты — `apt-get purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin` |
 | `/etc/apt/sources.list.d/debian-backports.sources` | `bookworm-backports` (только `--kernel-backports` на Debian 12) | `rm`, `apt-get update`; установленное ядро остается до удаления пакетов |
 | `/var/log/vps_universal_optimization.log` | сообщения скрипта | `rm` |
@@ -285,7 +290,7 @@ fish --version && starship --version
 fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 ```
 
-Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` пуст по умолчанию или показывает `/swapfile` после `--swap-size-gb`. После `--terminal` в `~/.config` есть конфиги Starship, kitty, fontconfig и atuin, а `fc-list` видит `JetBrainsMono Nerd Font Mono`.
+Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` показывает `/swapfile` на VPS с RAM до 2 GiB без прежнего swap (или после `--swap-size-gb`), а при RAM больше 2 GiB, `--skip-swap` и `--no-swap` пуст, если другого swap не было. После `--terminal` в `~/.config` есть конфиги Starship, kitty, fontconfig и atuin, а `fc-list` видит `JetBrainsMono Nerd Font Mono`.
 
 После `--kernel-backports` перезагрузитесь и проверьте `uname -r` (на Debian 12 версия содержит `+bpo`). После `--docker` перелогиньтесь перед использованием Docker без sudo и проверьте опубликованные порты (`docker ps`, `ss -tulpn`). Для проверки запрета лишних портов с другой машины: `nmap -Pn -p- <IP>` покажет только SSH и выбранные профилем/`--allow` порты (ICMP отдельно).
 
@@ -325,11 +330,11 @@ fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 
 **`--docker` установлен, но вход в Docker без sudo не работает.** Нужно перелогиниться после добавления в группу `docker` (или выполнить `newgrp docker`).
 
-**`No space left on device` при `--swap-size-gb`.** Выберите размер меньше свободного места (для малых VPS рекомендуется 1–2 GiB) или не создавайте swap.
+**`Not enough free space for /swapfile`.** На файловой системе каталога `/swapfile` не хватает места (нужен размер swap + 10% или 256 MiB, минимум 512 MiB). В авто-режиме шаг пропускается с предупреждением, при явном `--swap-size-gb` скрипт завершается ошибкой. Освободите место, выберите размер меньше или запустите с `--no-swap`/`--skip-swap`.
 
 **Нет входа по SSH после запуска.** Через консоль провайдера проверьте `sshd -T | grep -E '^(allowusers|port) '` и `nft list table inet vps_universal`: вход разрешен только оператору по ключу на порту из `--ssh-port`. Временно вернуть прежний SSH: `rm /etc/ssh/sshd_config.d/00-vps-universal-hardening.conf && sshd -t && systemctl restart ssh`; правила nftables при необходимости удалите `nft delete table inet vps_universal`.
 
-**`--swap-size-gb` не создал swap.** Уже есть активный swap или существует неактивный `/swapfile` — скрипт не перезаписывает его, чтобы не потерять данные. Проверьте `swapon --show` и `ls -l /swapfile`.
+**Swap не создан.** Проверьте причину в логе: на VPS с RAM больше 2 GiB авто-политика swap не создает (нужен явный `--swap-size-gb N`); с `--skip-swap`/`--no-swap` создание отключено; уже есть активный swap или существует неактивный `/swapfile` — скрипт не перезаписывает его, чтобы не потерять данные; вместо обычного файла на месте `/swapfile` лежит каталог или символическая ссылка — скрипт отказывается его трогать. Проверьте `swapon --show` и `ls -l /swapfile`.
 
 ### Ошибка setlocale при входе по SSH
 

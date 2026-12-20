@@ -173,6 +173,16 @@ test_parse_args_defaults_options_and_profiles() {
         reset_args
         parse_args --user ops --profile wireguard --allow udp:51820 --profile wireguard
         [ "${ALLOW_UDP[*]}" = 51820 ] || die "duplicate profile/allow ports must be deduplicated"
+
+        reset_args
+        parse_args --user ops --no-swap
+        $SKIP_SWAP || die "--no-swap must disable swap"
+        reset_args
+        parse_args --user ops --skip-swap
+        $SKIP_SWAP || die "--skip-swap must disable swap"
+        reset_args
+        parse_args --user ops --swap-size-gb 2 --no-swap
+        $SKIP_SWAP && $SWAP_SIZE_SET && [ "$SWAP_SIZE_GB" = 2 ] || die "mixed swap flags must keep skip and explicit size"
     '
 }
 
@@ -245,6 +255,8 @@ test_parse_args_rejects_invalid_input() {
         assert_out "--profile <name>" "--help must document --profile"
         assert_out "--allow tcp:<port>" "--help must document --allow"
         assert_out "--swap-size-gb <N>" "--help must document swap"
+        assert_out "--no-swap" "--help must document --no-swap"
+        assert_out "--skip-swap" "--help must document --skip-swap"
         assert_out "--docker" "--help must document Docker"
         assert_out "--terminal" "--help must document --terminal"
         assert_out "--version" "--help must document --version"
@@ -595,60 +607,219 @@ test_fail2ban_jail_is_backed_up_before_overwrite() {
 
 # --- swap, Docker, Backports kernel ---------------------------------------
 
-test_swap_is_opt_in() {
+test_swap_policy_and_creation() {
     run_case '
         SWAPFILE_PATH="$T/swapfile"
         FSTAB_FILE="$T/fstab"
-        : > "$FSTAB_FILE"
+        MEMINFO_FILE="$T/meminfo"
+        DF_AVAILABLE_KB=10485760
+        df() { printf "Filesystem 1024-blocks Used Available Capacity Mounted on\nfs 10000000 1000 %s 1%% /\n" "$DF_AVAILABLE_KB"; }
         swapon() {
             event "swapon $*"
-            if [ "$1" = --show ] && [ -e "$T/active_swap" ]; then printf "/dev/zram0\n"; fi
-            return 0
+            if [ "$1" = --show ]; then
+                if [ -e "$T/active_swap" ]; then printf "%s\n" "$SWAPFILE_PATH"; fi
+                return 0
+            fi
+            [ ! -e "$T/swapon_fails" ] || return 1
+            : > "$T/active_swap"
         }
-        mkswap() { event "mkswap $*"; }
-        fallocate() { event "fallocate $*"; : > "$3"; }
-        dd() { event "dd $*"; : > "$2"; }
+        swapoff() { event "swapoff $*"; [ ! -e "$T/swapoff_fails" ] || return 1; rm -f "$T/active_swap"; }
+        mkswap() { event "mkswap $*"; [ ! -e "$T/mkswap_fails" ]; }
+        fallocate() { event "fallocate $*"; [ ! -e "$T/fallocate_fails" ] || return 1; : > "$3"; }
+        dd() {
+            event "dd $*"
+            [ ! -e "$T/dd_fails" ] || return 1
+            local arg
+            for arg in "$@"; do
+                case "$arg" in of=*) : > "${arg#of=}" ;; esac
+            done
+        }
+        write_mem() { printf "MemTotal: %s kB\n" "$1" > "$MEMINFO_FILE"; }
+        reset_swap() {
+            rm -rf "$SWAPFILE_PATH" "$T/active_swap" "$T/target-swap" "$T"/.fstab.* \
+                "$T/fallocate_fails" "$T/dd_fails" "$T/mkswap_fails" "$T/swapon_fails" "$T/swapoff_fails"
+            printf "UUID=abc / ext4 defaults 0 1\n" > "$FSTAB_FILE"
+            write_mem 989184
+            DF_AVAILABLE_KB=10485760
+            SKIP_SWAP=false; SWAP_SIZE_GB=0; SWAP_SIZE_SET=false
+            : > "$EVENTS"
+        }
+        assert_no_create() { assert_no_event_matches "^(fallocate|dd|mkswap|swapoff)"; }
 
-        # Default: no swap.
-        SKIP_SWAP=false; SWAP_SIZE_GB=0
+        # Policy matrix: RAM <= 1 GiB -> 1 GiB, 1-2 GiB -> 2 GiB, > 2 GiB -> none.
+        write_mem 524288; SKIP_SWAP=false; SWAP_SIZE_SET=false; SWAP_SIZE_GB=0
+        resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 1 ] || die "<=1 GiB policy"
+        write_mem 1048576; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 1 ] || die "1 GiB boundary"
+        write_mem 1048577; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 2 ] || die "1-2 GiB policy"
+        write_mem 2097152; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 2 ] || die "2 GiB boundary"
+        write_mem 2097153; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 0 ] || die ">2 GiB policy"
+        write_mem 1048576; SWAP_SIZE_SET=true; SWAP_SIZE_GB=4; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = explicit ] && [ "$SWAP_POLICY_SIZE_GB" = 4 ] || die "explicit override"
+        SKIP_SWAP=true; SWAP_SIZE_SET=true; SWAP_SIZE_GB=4; resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = skip ] && [ "$SWAP_POLICY_SIZE_GB" = 0 ] || die "skip wins over explicit"
+        printf "garbage\n" > "$MEMINFO_FILE"; SKIP_SWAP=false; SWAP_SIZE_SET=false; SWAP_SIZE_GB=0
+        resolve_swap_policy
+        [ "$SWAP_POLICY_MODE" = auto ] && [ "$SWAP_POLICY_SIZE_GB" = 0 ] || die "unknown RAM must skip auto swap"
+
+        # Automatic 1 GiB swap on a 966 MiB host.
+        reset_swap
         run_status configure_swap
-        assert_rc 0 "default configure_swap"
-        assert_out "disabled by default" "default swap skip message"
-        assert_no_event_matches "^(fallocate|dd|mkswap|swapon)"
+        assert_rc 0 "auto swap on 1 GiB"
+        assert_event "fallocate -l 1G $SWAPFILE_PATH"
+        assert_before "fallocate -l 1G $SWAPFILE_PATH" "mkswap $SWAPFILE_PATH"
+        assert_before "mkswap $SWAPFILE_PATH" "swapon $SWAPFILE_PATH"
+        [ "$(stat -c %a "$SWAPFILE_PATH")" = 600 ] || die "auto swapfile must be mode 600"
+        [ "$(grep -c "^$SWAPFILE_PATH none swap sw 0 0" "$FSTAB_FILE")" = 1 ] || die "auto fstab line must appear once"
+        assert_out "Swapfile enabled (1G, auto)" "auto swap success message"
 
-        # --skip-swap wins even when a size was selected.
-        SKIP_SWAP=true; SWAP_SIZE_GB=2
+        # Repeated run sees the active swap and changes nothing.
+        : > "$EVENTS"
+        run_status configure_swap
+        assert_rc 0 "repeated swap"
+        assert_out "Active swap already detected" "repeated swap message"
+        assert_no_event_matches "^(fallocate|dd|mkswap|swapoff)"
+
+        # Large or unknown RAM: automatic policy skips.
+        reset_swap; write_mem 4194304
+        run_status configure_swap
+        assert_rc 0 "auto skip >2 GiB"
+        assert_out "no swap for RAM > 2 GiB" "large RAM auto message"
+        assert_no_create
+        [ ! -e "$SWAPFILE_PATH" ] || die "large RAM auto must not create swapfile"
+        reset_swap; printf "garbage\n" > "$MEMINFO_FILE"
+        run_status configure_swap
+        assert_rc 0 "auto skip unknown RAM"
+        assert_out "unknown RAM" "unknown RAM auto message"
+        assert_no_create
+        [ ! -e "$SWAPFILE_PATH" ] || die "unknown RAM auto must not create swapfile"
+
+        # Flag disables swap even on small hosts.
+        reset_swap; SKIP_SWAP=true
         run_status configure_swap
         assert_rc 0 "skip swap"
         assert_out "Skipping swap creation" "skip swap message"
-        assert_no_event_matches "^(fallocate|dd|mkswap|swapon)"
+        assert_no_create
+        [ ! -e "$SWAPFILE_PATH" ] || die "skip swap must not create file"
 
-        # Active swap is left alone.
-        SKIP_SWAP=false; SWAP_SIZE_GB=2
-        : > "$T/active_swap"
+        # Explicit --swap-size-gb overrides auto.
+        reset_swap; SWAP_SIZE_SET=true; SWAP_SIZE_GB=2
+        run_status configure_swap
+        assert_rc 0 "explicit 2G"
+        assert_event "fallocate -l 2G $SWAPFILE_PATH"
+
+        # Existing active swap is left alone.
+        reset_swap; : > "$T/active_swap"
         run_status configure_swap
         assert_rc 0 "active swap"
-        assert_no_event_matches "^(fallocate|dd|mkswap)"
-        rm -f "$T/active_swap"
+        assert_out "Active swap already detected" "active swap message"
+        assert_no_event_matches "^(fallocate|dd|mkswap|swapoff)"
 
-        # Existing swapfile without active swap is not clobbered.
-        printf "data\n" > "$SWAPFILE_PATH"
+        # Existing inactive /swapfile is not clobbered.
+        reset_swap; printf "data\n" > "$SWAPFILE_PATH"
         run_status configure_swap
         assert_rc 0 "existing swapfile"
-        assert_no_event_matches "^(fallocate|dd|mkswap)"
+        assert_no_create
         [ "$(cat "$SWAPFILE_PATH")" = data ] || die "existing swapfile must stay untouched"
-        rm -f "$SWAPFILE_PATH"
 
-        # Creation: size, mode, mkswap, swapon, one fstab entry.
-        SWAP_SIZE_GB=2
-        printf "%s none swap sw 0 0\n" "$SWAPFILE_PATH" > "$FSTAB_FILE"
+        # Symlink and directory at /swapfile are rejected without touching them.
+        reset_swap; printf "target\n" > "$T/target-swap"; ln -s "$T/target-swap" "$SWAPFILE_PATH"
         run_status configure_swap
-        assert_rc 0 "swapfile creation"
-        assert_event "fallocate -l 2G $SWAPFILE_PATH"
-        assert_before "fallocate -l 2G $SWAPFILE_PATH" "mkswap $SWAPFILE_PATH"
-        assert_before "mkswap $SWAPFILE_PATH" "swapon $SWAPFILE_PATH"
-        [ "$(stat -c %a "$SWAPFILE_PATH")" = 600 ] || die "swapfile must be mode 600"
-        [ "$(grep -c "^$SWAPFILE_PATH none swap" "$FSTAB_FILE")" = 1 ] || die "fstab entry must not be duplicated"
+        assert_failed "symlink swapfile rejected"
+        assert_out "not a regular file" "symlink message"
+        assert_no_create
+        [ -L "$SWAPFILE_PATH" ] && [ "$(cat "$T/target-swap")" = target ] || die "symlink target must stay untouched"
+        reset_swap; mkdir "$SWAPFILE_PATH"
+        run_status configure_swap
+        assert_failed "directory swapfile rejected"
+        assert_no_create
+        rmdir "$SWAPFILE_PATH"
+
+        # Insufficient free space: auto skips with warning, explicit fails.
+        reset_swap; DF_AVAILABLE_KB=1000000
+        run_status configure_swap
+        assert_rc 0 "auto low space"
+        assert_out "Not enough free space" "auto low space warning"
+        assert_no_create
+        reset_swap; SWAP_SIZE_SET=true; SWAP_SIZE_GB=2; DF_AVAILABLE_KB=1000000
+        run_status configure_swap
+        assert_failed "explicit low space"
+        assert_out "Not enough free space" "explicit low space error"
+        assert_no_create
+        [ ! -e "$SWAPFILE_PATH" ] || die "low space must not create swapfile"
+
+        # fallocate fails -> dd fallback.
+        reset_swap; : > "$T/fallocate_fails"
+        run_status configure_swap
+        assert_rc 0 "dd fallback"
+        assert_event_matches "^fallocate -l 1G $SWAPFILE_PATH"
+        assert_event_matches "^dd .*of=$SWAPFILE_PATH .*count=1024"
+        assert_event "mkswap $SWAPFILE_PATH"
+        [ "$(stat -c %a "$SWAPFILE_PATH")" = 600 ] || die "dd swapfile must be mode 600"
+
+        # Both creation methods fail -> no file and no fstab change.
+        reset_swap; : > "$T/fallocate_fails"; : > "$T/dd_fails"
+        run_status configure_swap
+        assert_failed "creation failure"
+        assert_out "Could not create" "creation failure message"
+        [ ! -e "$SWAPFILE_PATH" ] || die "failed creation must remove swapfile"
+        assert_no_event_matches "^mkswap"
+        [ "$(grep -c "^$SWAPFILE_PATH" "$FSTAB_FILE")" = 0 ] || die "failed creation must not touch fstab"
+
+        # mkswap fails -> file removed, no swapon/fstab change.
+        reset_swap; : > "$T/mkswap_fails"
+        run_status configure_swap
+        assert_failed "mkswap failure"
+        assert_out "Could not format" "mkswap failure message"
+        [ ! -e "$SWAPFILE_PATH" ] || die "mkswap failure must remove swapfile"
+        assert_no_event_matches "^swapon $SWAPFILE_PATH"
+        [ "$(grep -c "^$SWAPFILE_PATH" "$FSTAB_FILE")" = 0 ] || die "mkswap failure must not touch fstab"
+
+        # swapon fails -> file removed, fstab unchanged.
+        reset_swap; : > "$T/swapon_fails"
+        run_status configure_swap
+        assert_failed "swapon failure"
+        assert_out "Could not enable" "swapon failure message"
+        [ ! -e "$SWAPFILE_PATH" ] || die "swapon failure must remove swapfile"
+        [ "$(grep -c "^$SWAPFILE_PATH" "$FSTAB_FILE")" = 0 ] || die "swapon failure must not touch fstab"
+
+        # fstab write fails -> swapoff, remove created file, preserve fstab, no temp files.
+        reset_swap
+        printf "UUID=keep / ext4 defaults 0 1\n" > "$FSTAB_FILE"
+        fstab_before="$(cat "$FSTAB_FILE")"
+        mv() {
+            local last=""
+            for last in "$@"; do :; done
+            [ "$last" != "$FSTAB_FILE" ] || return 1
+            command mv "$@"
+        }
+        run_status configure_swap
+        unset -f mv
+        assert_failed "fstab write failure"
+        assert_out "Could not write" "fstab failure message"
+        assert_event "swapoff $SWAPFILE_PATH"
+        [ ! -e "$SWAPFILE_PATH" ] || die "fstab failure must remove swapfile"
+        [ "$(cat "$FSTAB_FILE")" = "$fstab_before" ] || die "fstab failure must preserve original fstab"
+        [ -z "$(find "$T" -maxdepth 1 -name ".fstab.*" -print -quit)" ] || die "fstab temp must be removed"
+
+        # An existing fstab entry is not duplicated.
+        reset_swap
+        printf "%s none swap sw 0 0\n" "$SWAPFILE_PATH" >> "$FSTAB_FILE"
+        run_status configure_swap
+        assert_rc 0 "existing fstab entry"
+        [ "$(grep -c "^$SWAPFILE_PATH none swap sw 0 0" "$FSTAB_FILE")" = 1 ] || die "fstab line must not be duplicated"
+
+        # A custom existing fstab entry for the same swapfile is left alone.
+        reset_swap
+        printf "%s swap swap defaults,pri=5 0 0\n" "$SWAPFILE_PATH" >> "$FSTAB_FILE"
+        run_status configure_swap
+        assert_rc 0 "existing custom fstab entry"
+        [ "$(grep -c "^$SWAPFILE_PATH " "$FSTAB_FILE")" = 1 ] || die "custom fstab line must not be duplicated"
+        grep -Fxq "$SWAPFILE_PATH swap swap defaults,pri=5 0 0" "$FSTAB_FILE" || die "custom fstab line must stay"
     '
 }
 
@@ -1203,6 +1374,7 @@ test_product_paths_default_to_system_locations() {
         [ "$SYSCTL_CONF_FILE" = "/etc/sysctl.d/99-vps-universal.conf" ] || die "sysctl path changed"
         [ "$MODULES_LOAD_FILE" = "/etc/modules-load.d/99-vps-universal.conf" ] || die "modules-load path changed"
         [ "$SWAPFILE_PATH" = "/swapfile" ] || die "swapfile path changed"
+        [ "$MEMINFO_FILE" = "/proc/meminfo" ] || die "meminfo path changed"
         [ "$FSTAB_FILE" = "/etc/fstab" ] || die "fstab path changed"
         [ "$FAIL2BAN_JAIL_FILE" = "/etc/fail2ban/jail.local" ] || die "fail2ban jail path changed"
         [ "$NFTABLES_CONF" = "/etc/nftables.conf" ] || die "nftables config path changed"
@@ -1359,7 +1531,7 @@ test_docs_are_wired() {
     [ -f "$guide" ] || fail "docs/README_VPS_UNIVERSAL.md is missing"
     for text in '--profile' 'wireguard' 'xray' 'openvpn' 'ipsec' 'docker' '--allow' \
         '--docker' '--swap-size-gb' '--skip-swap' '--kernel-backports' '--qdisc' '--tproxy' \
-        '--forward-ipv6' '--journald-limit' '--terminal' 'nftables' 'nft -c -f' 'unattended-upgrades' 'setlocale'; do
+        '--forward-ipv6' '--journald-limit' '--terminal' '--no-swap' 'nftables' 'nft -c -f' 'unattended-upgrades' 'setlocale'; do
         grep -q -- "$text" "$guide" || fail "docs/README_VPS_UNIVERSAL.md must document: $text"
     done
     grep -q 'optimize_vps_universal.sh' "$ROOT_DIR/docs/README.md" || fail "docs/README.md must mention the universal script"
@@ -1380,7 +1552,7 @@ main() {
     test_target_user_privileges
     test_base_packages_locales_time_and_updates
     test_fail2ban_jail_is_backed_up_before_overwrite
-    test_swap_is_opt_in
+    test_swap_policy_and_creation
     test_docker_repository_and_packages
     test_docker_published_ports_warning
     test_backports_kernel_comes_from_backports
