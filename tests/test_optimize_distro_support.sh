@@ -175,7 +175,13 @@ test_project_conventions_contract() {
     done
     for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
         grep -q 'exec fish' "$ROOT_DIR/$script" || fail "$script must switch interactive bash sessions to fish"
-        grep -q 'preset nerd-font-symbols' "$ROOT_DIR/$script" || fail "$script must use the Starship nerd-font-symbols preset"
+        grep -q 'palette = "noctalia"' "$ROOT_DIR/$script" || fail "$script must ship the Noctalia LightGray Starship palette"
+        grep -q 'add_newline = false' "$ROOT_DIR/$script" || fail "$script must keep add_newline = false in Starship"
+        grep -q 'font_family JetBrainsMono Nerd Font Mono' "$ROOT_DIR/$script" || fail "$script must ship the Noctalia kitty font"
+        grep -q 'common_install_nerd_font' "$ROOT_DIR/$script" || fail "$script must install the pinned Nerd Font"
+    done
+    for script in "${SCRIPTS[@]}"; do
+        grep -q 'common_install_terminal_tools' "$ROOT_DIR/$script" || fail "$script must install optional terminal tools"
     done
     for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh; do
         grep -q 'backend = systemd' "$ROOT_DIR/$script" || fail "$script must read fail2ban logs from journald (backend = systemd)"

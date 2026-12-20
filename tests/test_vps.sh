@@ -213,7 +213,8 @@ test_ssh_hardening_dropin_content() {
         assert_event "systemctl restart ssh.service"
         assert_no_event "systemctl restart sshd.service"
         assert_out "SSH service restarted" "success message"
-        [ -e "$T/sshd_config.backup.$(date +%F)" ] || die "sshd_config must be backed up"
+        backup_file="$(find "$T" -maxdepth 1 -name 'sshd_config.backup.????-??-??-??????' -print -quit)"
+        [ -n "$backup_file" ] && [ -f "$backup_file" ] || die "sshd_config must be backed up with date and time"
 
         # Another user is rendered; the drop-in is rewritten, not appended.
         run_status configure_ssh_hardening operator

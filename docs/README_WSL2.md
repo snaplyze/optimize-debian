@@ -2,14 +2,14 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-`optimize_wsl2.sh` настраивает дистрибутив Debian 12 или 13 под WSL2 как рабочую станцию разработчика: включает systemd через `/etc/wsl.conf`, ставит Fish + Starship, Go, Node.js через fnm, Docker CE, по выбору NVIDIA Container Toolkit и CUDA Toolkit, применяет sysctl и лимиты под ML/AI-нагрузки. Руководство для администратора, который запускает скрипт от root внутри дистрибутива.
+`optimize_wsl2.sh` настраивает дистрибутив Debian 12 или 13 под WSL2 как рабочую станцию разработчика: включает systemd через `/etc/wsl.conf`, ставит терминал Noctalia LightGray (Fish + Starship, JetBrainsMono Nerd Font, конфиги kitty/fontconfig/atuin), Go, Node.js через fnm, Docker CE, по выбору NVIDIA Container Toolkit и CUDA Toolkit, применяет sysctl и лимиты под ML/AI-нагрузки. Руководство для администратора, который запускает скрипт от root внутри дистрибутива.
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_wsl2.sh` | 4.1.0 (`SCRIPT_VERSION`) | 12 (bookworm) или 13 (trixie) под WSL2 | root (`sudo`) | `/var/log/wsl2_optimization.log` |
+| `optimize_wsl2.sh` | 4.2.0 (`SCRIPT_VERSION`) | 12 (bookworm) или 13 (trixie) под WSL2 | root (`sudo`) | `/var/log/wsl2_optimization.log` |
 
 > [!WARNING]
-> Скрипт меняет систему: пакеты, пользователей и `/etc/sudoers.d/`, `/etc/wsl.conf`, sysctl, лимиты, `~/.bashrc` и конфигурацию Fish у root и выбранного пользователя. Запускайте его только внутри WSL2-дистрибутива Debian 12/13: на другом Debian — выход с кодом 1 до шагов, но уже после загрузки `gum` (если его не было) и создания лога; в WSL1 или без root — до любых изменений. Перед запуском сохраните дистрибутив из PowerShell: `wsl --export <Дистрибутив> D:\wsl-backups\debian.tar` (имя дистрибутива показывает `wsl -l -v`). Восстановление: `wsl --import <Имя> <Каталог> D:\wsl-backups\debian.tar`.
+> Скрипт меняет систему: пакеты, пользователей и `/etc/sudoers.d/`, `/etc/wsl.conf`, sysctl, лимиты, `~/.bashrc`, конфигурацию Fish и терминальный профиль (Starship, kitty, fontconfig, atuin) у root и выбранного пользователя. Запускайте его только внутри WSL2-дистрибутива Debian 12/13: на другом Debian — выход с кодом 1 до шагов, но уже после загрузки `gum` (если его не было) и создания лога; в WSL1 или без root — до любых изменений. Перед запуском сохраните дистрибутив из PowerShell: `wsl --export <Дистрибутив> D:\wsl-backups\debian.tar` (имя дистрибутива показывает `wsl -l -v`). Восстановление: `wsl --import <Имя> <Каталог> D:\wsl-backups\debian.tar`.
 
 ## Содержание
 
@@ -27,8 +27,8 @@
 ## Для чего
 
 - **systemd в WSL2** — `/etc/wsl.conf` с `systemd=true`, Windows-диски в `/mnt`, interop с Windows и общий PATH.
-- **Fish + Starship** — Fish с пресетом Starship `nerd-font-symbols`, хук `fnm env --use-on-cd --shell fish`, функции `explorer`, `cmd`, `powershell`, `wslperf`, `mkcd`. Шелл в `/etc/passwd` остается `/bin/bash` ради WSL interop, VSCode Remote и скриптов; интерактивные сессии переходят в Fish через `~/.bashrc`.
-- **Языки** — Go закрепленной версии (1.27.3) с проверкой SHA-256 и Node.js LTS через fnm (1.39.0) в домашнем каталоге пользователя, поэтому `npm install -g` работает без sudo. Go и Node.js включаются в меню независимо.
+- **Терминал Noctalia LightGray** — Fish + Starship (символы Nerd Font, палитра `noctalia`, `add_newline = false`, статический конфиг), JetBrainsMono Nerd Font 3.5.1, конфиги kitty, fontconfig и atuin, хук `fnm env --use-on-cd --shell fish`, функции `explorer`, `cmd`, `powershell`, `wslperf`, `mkcd`. Шелл в `/etc/passwd` остается `/bin/bash` ради WSL interop, VSCode Remote и скриптов; интерактивные сессии переходят в Fish через `~/.bashrc`.
+- **Языки** — Go закрепленной версии (1.27.5) с проверкой SHA-256 и Node.js LTS через fnm (1.39.0) в домашнем каталоге пользователя, поэтому `npm install -g` работает без sudo. Go и Node.js включаются в меню независимо.
 - **Контейнеры и GPU** — Docker CE с Compose и BuildKit из официального репозитория Docker в формате deb822; по выбору NVIDIA Container Toolkit и CUDA Toolkit через `cuda-keyring` без широкого метапакета `cuda`.
 - **Производительность** — буферы TCP до 64 MB, BBR, `vm.swappiness = 1`, `memlock unlimited`, `nofile 524288`, `nproc 131072`, Transparent Huge Pages, планировщики ввода-вывода для NVMe и SSD.
 - **Обслуживание** — автоматические обновления безопасности, лимиты journald, утилиты `wsl2-monitor.sh`, `wsl2-cleanup.sh`, `wsl2-backup.sh`.
@@ -133,7 +133,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 | Apply performance tuning | да | `PERFORMANCE_TUNING` | Шаг 13 |
 | Configure systemd-journald limits (100MB disk + 50MB RAM) | да | `CONFIGURE_JOURNALD` | Шаг 16 |
 
-Вопрос «Install Go (latest stable)» ставит закрепленную в скрипте версию Go 1.27.3, а не последнюю с сайта. Шаги без вопроса выполняются всегда: проверки, настройка Bash (7.5), утилиты (15), финальная очистка (17).
+Вопрос «Install Go (latest stable)» ставит закрепленную в скрипте версию Go 1.27.5, а не последнюю с сайта. Шаги без вопроса выполняются всегда: проверки, настройка Bash (7.5), утилиты (15), финальная очистка (17).
 
 Внутри шагов есть еще вопросы: имя нового пользователя и его пароль (шаг 5), смена пароля существующего пользователя, локаль по умолчанию (шаг 6: `1` en_US.UTF-8, `2` ru_RU.UTF-8, `3` обе с английской по умолчанию; обе локали генерируются при любом выборе).
 
@@ -147,7 +147,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 | `TUI_GUM_VERSION` | `0.17.0` | Версия `gum`; SHA-256 записана только для 0.17.0, другая версия не скачивается |
 | `SUDO_USER` | задает `sudo` | Без создания пользователя этот пользователь получает Fish, Bash, fnm, группу `docker` и ssh-agent; если его нет — первый пользователь с UID >= 1000, иначе root |
 | `WSL_DISTRO_NAME` | задает WSL | Один из признаков WSL при проверке окружения |
-| `COMMON_DOWNLOAD_CONNECT_TIMEOUT`, `COMMON_DOWNLOAD_MAX_TIME`, `COMMON_DOWNLOAD_RETRIES` | 20, 900, 3 | Таймауты и повторы `curl` для загрузок Go, fnm, Starship, ключей и `cuda-keyring` |
+| `COMMON_DOWNLOAD_CONNECT_TIMEOUT`, `COMMON_DOWNLOAD_MAX_TIME`, `COMMON_DOWNLOAD_RETRIES` | 20, 900, 3 | Таймауты и повторы `curl` для загрузок Go, fnm, Starship, Nerd Font, ключей и `cuda-keyring` |
 | `COMMON_STARSHIP_BIN` | `/usr/local/bin/starship` | Куда ставить Starship, если нет пакета Debian |
 | `OPTIMIZE_SOURCE_ONLY` | `0` | `1` — только загрузить функции без запуска (для тестов) |
 
@@ -179,10 +179,10 @@ flowchart LR
 
 5. **User Management.** При `CREATE_USER`: имя запрашивается до тех пор, пока не пройдет проверку (строчные буквы, цифры, `_`, `-`; первый символ — буква или `_`; не только цифры; до 32 символов). Существующий пользователь остается, предлагается сменить пароль и он добавляется в `sudo`; новый создается `adduser --disabled-password`, добавляется в `sudo`, пароль задается `passwd` с повтором при ошибке. Затем `/etc/sudoers.d/<пользователь>` с `NOPASSWD:ALL` через временный файл и `visudo -cf` (при ошибке прежний файл не трогается), проверка домашнего каталога, и, если выбран шаг 3, `/etc/wsl.conf` переписывается с `[user] default=<пользователь>`. Без создания пользователя целевой пользователь — `SUDO_USER`, иначе первый с UID >= 1000, иначе root.
 6. **System Localization.** Пакет `locales`; выбор локали по умолчанию; в `/etc/locale.gen` включаются `en_US.UTF-8` и `ru_RU.UTF-8`, `locale-gen --keep-existing`; `update-locale --reset LANG=<локаль> LANGUAGE=<язык>` (Debian 12 — `/etc/default/locale`, Debian 13 — `/etc/locale.conf`); `/etc/profile.d/locale.sh` с теми же переменными. `LC_ALL` не задается. Окружение самого скрипта остается в `C`.
-7. **Fish + Starship.** Пакеты `fish`, `curl`. Starship — пакет Debian, если он есть в репозитории (Debian 13), иначе закрепленный релиз 1.27.0 с GitHub (amd64, arm64) с проверкой SHA-256 в `/usr/local/bin/starship`. Для root, нового и целевого пользователя: `~/.config/starship.toml` (`starship preset nerd-font-symbols`) и `~/.config/fish/config.fish`. Если `fish` после установки не найден — выход с кодом 1.
+7. **Fish + Starship.** Пакеты `fish`, `curl`, `git`, `fontconfig`, `fonts-jetbrains-mono`, `xz-utils`. Starship — пакет Debian, если он есть в репозитории (Debian 13), иначе закрепленный релиз 1.28.0 с GitHub (amd64, arm64) с проверкой SHA-256 в `/usr/local/bin/starship`; JetBrainsMono Nerd Font 3.5.1 ставится из закрепленного архива в `/usr/local/share/fonts/JetBrainsMonoNerd` с `fc-cache`, доступные утилиты `zoxide`, `direnv`, `duf` (на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`) — через APT. Для root, нового и целевого пользователя общий терминальный профиль Noctalia LightGray: `~/.config/starship.toml` (статический конфиг с `palette = "noctalia"`, `add_newline = false`, без `starship preset`), `~/.config/fish/config.fish` (с интерактивными хуками `starship`, `fzf`, `zoxide`, `atuin`, `direnv`), `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf` и `~/.config/atuin/config.toml`. Чужие файлы сохраняются в `*.backup.<время>.<суффикс>`, одинаковые не переписываются. Если `fish` после установки не найден — выход с кодом 1.
 
    **Bash Modernization** (всегда, без вопроса в меню; в коде шаг 7.5). Пакет `bash-completion`; `~/.bashrc` тех же пользователей заменяется профилем WSL2. Чужой `.bashrc` (без первой строки `# WSL2 Optimized Bash Configuration`) сначала копируется в `~/.bashrc.backup.<ГГГГММДД_ЧЧММСС>.<суффикс>`; свой перезаписывается без новой копии. Интерактивный Bash без `SSH_ORIGINAL_COMMAND` делает `exec fish`; история 50000 строк, алиасы Docker/Git/системы, функции `explorer`, `cmd`, `powershell`, `wslperf`, `mkcd`, `extract`, хук `fnm env --use-on-cd --shell bash`.
-8. **Go Installation.** Архив Go 1.27.3 (`dl.google.com`, amd64 или arm64) скачивается в каталог внутри `/usr/local`, сверяется с SHA-256 из скрипта, распаковывается и только потом заменяет `/usr/local/go`; при неудаче прежний каталог возвращается. Пишется `/etc/profile.d/golang.sh` (`PATH`, `GOPATH=$HOME/go`); блок Go дописывается в `/root/.bashrc` и в `.bashrc` пользователя, созданного в этом запуске (маркер `golang`, второй раз не дублируется). Ошибка Go — предупреждение, скрипт продолжается.
+8. **Go Installation.** Архив Go 1.27.5 (`dl.google.com`, amd64 или arm64) скачивается в каталог внутри `/usr/local`, сверяется с SHA-256 из скрипта, распаковывается и только потом заменяет `/usr/local/go`; при неудаче прежний каталог возвращается. Пишется `/etc/profile.d/golang.sh` (`PATH`, `GOPATH=$HOME/go`); блок Go дописывается в `/root/.bashrc` и в `.bashrc` пользователя, созданного в этом запуске (маркер `golang`, второй раз не дублируется). Ошибка Go — предупреждение, скрипт продолжается.
 9. **Node.js Installation (fnm + LTS).** Нужны `curl` и `unzip` (доставляются при отсутствии). fnm 1.39.0 с GitHub (amd64, arm64) с проверкой SHA-256 ставится в `~/.local/share/fnm/fnm` root, нового и целевого пользователя; от имени пользователя (`su -`) выполняются `fnm install --lts --use`, `fnm default`, `corepack enable` при наличии. Миграции со старых менеджеров Node нет: шаг рассчитан на чистую систему.
 10. **SSH Agent Configuration.** Пакет `openssh-client` и общий `/etc/profile.d/wsl2-ssh-agent.sh` (режим 644). Его читает любая login-оболочка (терминал WSL открывает login-bash) до `~/.profile`, поэтому агент наследуют и Bash, и Fish. Если `SSH_AUTH_SOCK` уже задан, файл ничего не делает; иначе берет каталог `$XDG_RUNTIME_DIR` (есть при systemd), а без него `${TMPDIR:-/tmp}/ssh-agent-<uid>` (создается с режимом 700), и использует его, только если это каталог пользователя, не символическая ссылка, а запасной вариант — с режимом 700; сокет — `<каталог>/ssh-agent.sock`. Новый агент запускается только когда `ssh-add -l` не может подключиться (код 2); если агент не смог создать сокет, `SSH_AUTH_SOCK` снимается. Сниппет ничего не печатает, не обрывает оболочку с `set -e` и не трогает `~/.ssh` (в WSL это часто ссылка на диск Windows, где unix-сокет не создается). Блок прежних версий (`# WSL2: автозапуск ssh-agent (без systemd)`) удаляется из `~/.bash_profile`, `~/.profile` и `~/.zprofile` целевого пользователя; `.bash_profile` и `.zprofile`, в которых кроме этого блока ничего не было, удаляются: их создавали прежние версии, из-за чего login-bash переставал читать `~/.profile` и `~/.bashrc` и автопереход в Fish пропадал. Символические ссылки пропускаются с предупреждением; оставшийся файл, созданный прежней версией от root, получает владельца домашнего каталога.
 11. **Docker Installation.** Удаляются `docker.io`, `docker-doc`, `docker-compose`, `podman-docker`, `containerd`, `runc`. Ключ Docker скачивается и принимается только с отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` в `/etc/apt/keyrings/docker.asc`; источник `/etc/apt/sources.list.d/docker.sources` (deb822: `Suites: <кодовое имя>`, `Components: stable`, `Architectures: $(dpkg --print-architecture)`). Пакеты `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`; без бинарника `docker` — выход с кодом 1. Пишется `/etc/docker/daemon.json` (json-file 10m x 3, BuildKit). `systemctl enable --now docker` — сразу или после перезапуска WSL (см. выше). Группа `docker` создается, целевой пользователь (не root) добавляется в нее.
@@ -290,9 +290,10 @@ mkcd new-dir               # mkdir -p и cd
 | `/etc/apt/sources.list`, `/etc/apt/sources.list.d/*.list`, `*.sources` | Добавлены `contrib`, `non-free`, `non-free-firmware` к источникам с `main` | Убрать компоненты вручную, `apt-get update` |
 | `/etc/sudoers.d/<пользователь>` | `<пользователь> ALL=(ALL) NOPASSWD:ALL`, записан после `visudo -cf` | `rm` файла; при необходимости `deluser <пользователь> sudo` |
 | `/etc/locale.gen`, `/etc/default/locale` (Debian 12) или `/etc/locale.conf` (Debian 13), `/etc/profile.d/locale.sh` | Локали `en_US.UTF-8` и `ru_RU.UTF-8`, `LANG` и `LANGUAGE` по умолчанию | `update-locale --reset LANG=<прежняя>`, удалить `locale.sh` |
-| `~/.config/fish/config.fish`, `~/.config/starship.toml` | Конфигурация Fish и пресет Starship у root, нового и целевого пользователя | Удалить файлы; `apt-get remove fish`; `rm /usr/local/bin/starship` или `apt-get remove starship` |
+| `~/.config/fish/config.fish`, `~/.config/starship.toml`, `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml` | Терминальный профиль Noctalia LightGray у root, нового и целевого пользователя; чужие файлы сохранены в `*.backup.<время>.<суффикс>` | Удалить файлы; `apt-get remove fish`; `rm /usr/local/bin/starship` или `apt-get remove starship` |
+| `/usr/local/share/fonts/JetBrainsMonoNerd`, пакет `fonts-jetbrains-mono` | JetBrainsMono Nerd Font 3.5.1 и JetBrains Mono | `rm -rf` каталога, `apt-get purge fonts-jetbrains-mono`, `fc-cache -f` |
 | `~/.bashrc` | Профиль Bash WSL2 с переходом в Fish | Вернуть `~/.bashrc.backup.<время>.<суффикс>`, если он создан, или убрать блок `exec fish` |
-| `/usr/local/go`, `/etc/profile.d/golang.sh`, блок Go в `.bashrc` | Go 1.27.3 и PATH | `rm -rf /usr/local/go /etc/profile.d/golang.sh`, убрать блок из `.bashrc` |
+| `/usr/local/go`, `/etc/profile.d/golang.sh`, блок Go в `.bashrc` | Go 1.27.5 и PATH | `rm -rf /usr/local/go /etc/profile.d/golang.sh`, убрать блок из `.bashrc` |
 | `~/.local/share/fnm`, `~/.local/state/fnm-runtime` | fnm и Node.js LTS пользователя | `rm -rf` каталогов; хук в `config.fish` и `.bashrc` без fnm ничего не делает |
 | `/etc/profile.d/wsl2-ssh-agent.sh` | Запуск `ssh-agent` для login-оболочек с сокетом в `$XDG_RUNTIME_DIR` или `/tmp/ssh-agent-<uid>`; из `~/.bash_profile`, `~/.profile`, `~/.zprofile` целевого пользователя удален блок прежних версий | `rm /etc/profile.d/wsl2-ssh-agent.sh` |
 | `/etc/apt/keyrings/docker.asc`, `/etc/apt/sources.list.d/docker.sources` | Ключ и deb822-источник Docker | Удалить оба файла, `apt-get update` |
@@ -328,7 +329,8 @@ echo $SSH_AUTH_SOCK                # /run/user/<uid>/ssh-agent.sock или /tmp/
 ssh-add -l                         # код 1 «The agent has no identities» — агент жив
 
 # Языки
-go version                         # go1.27.3
+go version                         # go1.27.5
+fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 fnm --version && node --version && npm --version
 npm install -g npm-check           # без sudo
 
@@ -362,7 +364,7 @@ tail -n 50 /var/log/wsl2_optimization.log
 **Повторный запуск** допустим: меню задается заново, файлы из таблицы перезаписываются. Что при этом важно:
 
 - `/etc/wsl.conf` каждый раз копируется в `/etc/wsl.conf.backup.<ГГГГ-ММ-ДД-ЧЧММСС>`; все копии остаются.
-- `~/.bashrc`, написанный этим скриптом, заменяется без новой копии; блоки Go и CUDA дописываются снова по маркерам.
+- `~/.bashrc`, написанный этим скриптом, заменяется без новой копии; конфиги терминального профиля переписываются только при отличии, чужие файлы получают копию `*.backup.<время>.<суффикс>`; блоки Go и CUDA дописываются снова по маркерам.
 - `/etc/docker/daemon.json` переписывается заново: если в этом запуске не выбран NVIDIA Container Toolkit, runtime `nvidia` из него пропадает. Верните его командой `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`.
 - Go заменяется на закрепленную версию; fnm и Node.js LTS ставятся заново в `~/.local/share/fnm`.
 - Пользователь, который уже существует, не пересоздается: предлагается только смена пароля и группа `sudo`.

@@ -2,11 +2,11 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-`optimize_vps.sh` настраивает VPS на Debian 12 или 13 под VPN-нагрузку: ядро из Debian Backports (на Debian 12), sysctl под каналы до 10 Гбит/с, Fish + Starship, Go, Node.js через fnm, Docker, закалка SSH, Fail2Ban и UFW. Документ для администратора, который запускает скрипт от root на целевой машине.
+`optimize_vps.sh` настраивает VPS на Debian 12 или 13 под VPN-нагрузку: ядро из Debian Backports (на Debian 12), sysctl под каналы до 10 Гбит/с, терминал Noctalia LightGray (Fish + Starship, JetBrainsMono Nerd Font, конфиги kitty/fontconfig/atuin), Go, Node.js через fnm, Docker, закалка SSH, Fail2Ban и UFW. Документ для администратора, который запускает скрипт от root на целевой машине.
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_vps.sh` | 3.0.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск репозитория — `v2026.10.21.1` (см. [Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm) или 13 (trixie); на других версиях скрипт завершается с кодом 1 | root (`EUID` 0), иначе код 1 | `/var/log/vps_optimization.log` — сообщения скрипта и вывод apt |
+| `optimize_vps.sh` | 3.1.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск репозитория — `v2026.10.21.1` (см. [Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm) или 13 (trixie); на других версиях скрипт завершается с кодом 1 | root (`EUID` 0), иначе код 1 | `/var/log/vps_optimization.log` — сообщения скрипта и вывод apt |
 
 > [!WARNING]
 > Скрипт меняет ядро, пользователей, sudoers, SSH, firewall и sysctl. Запускайте его только на целевой машине и только от root. Перед запуском сделайте снимок (snapshot) VPS: полного отката одной командой нет. Не запускайте его на рабочей станции ни от root, ни через sudo. `--help` работает без root и ничего не меняет.
@@ -29,18 +29,18 @@
 Скрипт собирает из чистого Debian сервер для VPN и контейнеров с одним пользователем-администратором:
 
 - Ядро: на Debian 12 — `linux-image-<arch>` и `linux-headers-<arch>` из `bookworm-backports` (свежее официальное ядро Debian с WireGuard, BBR, TUN/TAP); на Debian 13 — те же пакеты из основного репозитория. Архитектуры `amd64` и `arm64`.
-- Сеть: BBR с планировщиком `fq`, буферы до 64 MB (32 MB при RAM меньше 3 GB), очереди 32768, conntrack 262144, `ip_forward = 1`, loose `rp_filter = 2` для асимметричной маршрутизации WireGuard, AmneziaWG, OpenVPN и мостов Docker. Модули `tcp_bbr`, `tun`, `wireguard` загружаются при старте.
+- Сеть: BBR с планировщиком `fq`, буферы до 64 MB (32 MB при RAM меньше 3 GB), очереди 32768, conntrack 262144, `ip_forward = 1`, loose `rp_filter = 2` для асимметричной маршрутизации WireGuard, OpenVPN и мостов Docker. Модули `tcp_bbr`, `tun`, `wireguard` загружаются при старте.
 - Безопасность: пользователь с ключом SSH и sudo без пароля, вход root и вход по паролю выключены, UFW с `DEFAULT_FORWARD_POLICY="ACCEPT"` для VPN, Fail2Ban с `backend = systemd`, автоматические обновления безопасности.
-- Инструменты: Fish + Starship (пресет `nerd-font-symbols`), Go 1.27.3, fnm 1.39.0 с Node.js LTS, Docker CE с Compose и Buildx, набор утилит (`htop`, `fzf`, `ripgrep`, `bat`, `fd-find`, `tmux`, `cmake`, `gcc`).
-- Оболочка: в `/etc/passwd` у пользователя остается `/bin/bash`, чтобы `scp`, `rsync`, cron и неинтерактивные команды SSH работали как прежде; интерактивная сессия переходит в Fish через `~/.bashrc`.
+- Инструменты: терминальный профиль Noctalia LightGray — Fish + Starship (символы Nerd Font, палитра `noctalia`, `add_newline = false`, статический конфиг), JetBrainsMono Nerd Font 3.5.1, конфиги kitty/fontconfig/atuin; Go 1.27.5, fnm 1.39.0 с Node.js LTS, Docker CE с Compose и Buildx, набор утилит (`htop`, `fzf`, `ripgrep`, `bat`, `fd-find`, `tmux`, `cmake`, `gcc`, `zoxide`, `direnv`, `duf`; на Debian 13 также `eza`, `git-delta`, `lazygit`, `atuin`).
+- Оболочка: в `/etc/passwd` у пользователя остается `/bin/bash`, чтобы `scp`, `rsync`, cron и неинтерактивные команды SSH работали как прежде; интерактивная сессия переходит в Fish через `~/.bashrc`. Конфиги терминала пишутся атомарно; чужие файлы перед заменой сохраняются в `<файл>.backup.<время>.<суффикс>`, одинаковые не переписываются.
 
 ## Требования
 
 - Debian 12 (bookworm) или Debian 13 (trixie): скрипт читает `/etc/os-release` и останавливается на любой другой версии. Сервер на Debian 11 сначала обновите скриптом [`upgrade-to-debian13.sh`](README_UPGRADE.md).
-- Архитектура `amd64` или `arm64`: для них закреплены ядро, Go, fnm, Starship и gum. На другой архитектуре загрузки Go и fnm не выполняются.
+- Архитектура `amd64` или `arm64`: для них закреплены ядро, Go, fnm, Starship, JetBrainsMono Nerd Font и gum. На другой архитектуре загрузки Go и fnm не выполняются.
 - Доступ root и рабочий SSH: скрипт просит открыть второй терминал и проверить вход новым пользователем до закалки SSH.
 - Публичный ключ SSH (`id_ed25519.pub` или `id_rsa.pub`): без ключа скрипт завершается, пароль по SSH после закалки не работает.
-- Интернет: `deb.debian.org`, `download.docker.com`, `dl.google.com`, `github.com` (Starship, fnm, gum).
+- Интернет: `deb.debian.org`, `download.docker.com`, `dl.google.com`, `github.com` (Starship, Nerd Font, fnm, gum).
 - Память: код объем RAM не проверяет; sysctl и лимиты рассчитаны на 1-4 GB, размер swap и буферов выбирается по RAM (см. [Что делает скрипт](#что-делает-скрипт)). Место на диске: swap-файл размером до 2 × RAM плюс пакеты.
 
 ## Быстрый старт
@@ -100,7 +100,7 @@ bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$T
 | `TUI_BACKEND` | `auto` (умолчание), `gum`, `plain`, `dialog`, `whiptail`. В `auto` используется `gum`, если он есть или его удалось установить; иначе обычные запросы `read`. `dialog` и `whiptail` сами не выбираются. Другое значение — инициализация TUI завершается ошибкой, и меню идет через `read` |
 | `TUI_AUTO_INSTALL_GUM` | `true` (умолчание); `false` — gum не скачивается |
 | `GUM`, `TUI_GUM_VERSION` | путь к gum (`/usr/local/bin/gum`) и версия (`0.17.0`); для другой версии нет закрепленной SHA-256, и она не ставится |
-| `COMMON_DOWNLOAD_CONNECT_TIMEOUT`, `COMMON_DOWNLOAD_MAX_TIME`, `COMMON_DOWNLOAD_RETRIES` | таймауты curl для загрузок Starship, Go и fnm: 20 с, 900 с, 3 попытки |
+| `COMMON_DOWNLOAD_CONNECT_TIMEOUT`, `COMMON_DOWNLOAD_MAX_TIME`, `COMMON_DOWNLOAD_RETRIES` | таймауты curl для загрузок Starship, Nerd Font, Go и fnm: 20 с, 900 с, 3 попытки |
 | `OPTIMIZE_SOURCE_ONLY=1` | файл только подключается (`source`) без запуска `optimize_main`; нужно тестам |
 
 Таймауты APT (`COMMON_APT_LOCK_TIMEOUT=300`, `COMMON_APT_UPDATE_ATTEMPTS=30`) заданы в скрипте и из окружения не читаются. Скрипт сам выставляет `LC_ALL=C` и `LANG=C` на время работы.
@@ -120,15 +120,15 @@ flowchart LR
 1. **Проверки.** Разбор аргумента, проверка `EUID`, `tui_init` (gum 0.17.0 скачивается с проверкой SHA-256 в `/usr/local/bin/gum`: в `auto` только при выводе в терминал, при `TUI_BACKEND=gum` всегда). Чтение `/etc/os-release`: не Debian или не 12/13 — стоп. Если установлен `cloud-init`, есть `/etc/network/interfaces.d/50-cloud-init` и `/etc/network/interfaces` сам описывает интерфейсы кроме `lo`, скрипт пишет `/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg` (`network: {config: disabled}`) и переименовывает `50-cloud-init` в `50-cloud-init.disabled-by-optimize.<дата>-<ЧЧММСС>`, чтобы после перезагрузки не было двух DHCP-клиентов.
 2. **Пользователь и SSH-ключ.** Имя проверяется в цикле. Существующий пользователь остается, добавляется в группу `sudo`, пароль меняется по желанию. Новый создается `adduser --disabled-password`, добавляется в `sudo`, пароль задается `passwd`. Sudo без пароля: `/etc/sudoers.d/<user>` с `<user> ALL=(ALL) NOPASSWD:ALL` и `/etc/sudoers.d/root` (если в нем еще нет такой строки) — оба через `common_safe_write_sudoers`: содержимое пишется во временный файл в том же каталоге, проверяется `visudo -cf` и только потом переименовывается; при ошибке прежний файл не меняется. Ключ дописывается в `~/.ssh/authorized_keys` (каталог `700`, файл `600`), если такой строки там еще нет. Дальше пауза: проверьте `ssh <user>@<ip>` во втором терминале.
 3. **Локализация.** Ставится `locales`, в `/etc/locale.gen` включаются `en_US.UTF-8` и `ru_RU.UTF-8`, `locale-gen --keep-existing`, наличие обеих локалей проверяется через `locale -a`. Выбранная локаль записывается `update-locale --reset LANG=... LANGUAGE=...` (штатный файл Debian: `/etc/default/locale` на 12, `/etc/locale.conf` на 13) и в `/etc/profile.d/locale.sh`; постоянный `LC_ALL` не задается. Hostname: `hostnamectl set-hostname` и строка `127.0.1.1` в `/etc/hosts`. Часовой пояс: `timedatectl set-timezone`, при неудаче символьная ссылка `/etc/localtime` и `/etc/timezone`. Синхронизация времени (`common_enable_time_sync`): остается первый установленный из `chrony`, `ntpsec`, `ntp`, `openntpd`, `systemd-timesyncd`; `systemd-timesyncd` ставится только если нет ни одного; затем `timedatectl set-ntp true`. Ошибка этого шага не останавливает скрипт.
-4. **Fish и Starship.** Пакеты `fish`, `git`, `curl`. Starship: пакет Debian, если он есть в репозитории (Debian 13), иначе закрепленный релиз 1.27.0 с проверкой SHA-256 в `/usr/local/bin/starship`. Для root и пользователя: `~/.config/starship.toml` (`starship preset nerd-font-symbols`) и `~/.config/fish/config.fish` профиля `vps`: пустое приветствие, `/usr/local/go/bin`, `~/go/bin` и `/usr/sbin` в PATH, хук `fnm env --use-on-cd --shell fish` (если `fnm` найден в PATH), алиасы и `starship init fish` в интерактивной сессии. Нет бинарника `fish` — стоп.
+4. **Fish и Starship.** Пакеты `fish`, `git`, `curl`, `fontconfig`, `fonts-jetbrains-mono`, `xz-utils`. Starship: пакет Debian, если он есть в репозитории (Debian 13), иначе закрепленный релиз 1.28.0 с проверкой SHA-256 в `/usr/local/bin/starship`; JetBrainsMono Nerd Font 3.5.1 ставится из закрепленного архива в `/usr/local/share/fonts/JetBrainsMonoNerd` с обновлением кеша `fc-cache`, доступные утилиты `zoxide`, `direnv`, `eza`, `git-delta`, `lazygit`, `atuin`, `duf` — через APT. Для root и пользователя общий терминальный профиль Noctalia LightGray: `~/.config/starship.toml` (статический конфиг с `palette = "noctalia"`, `add_newline = false` и `[palettes.noctalia]`, без `starship preset`), `~/.config/fish/config.fish` профиля `vps` (пустое приветствие, `/usr/local/go/bin`, `~/go/bin` и `/usr/sbin` в PATH, хук `fnm env --use-on-cd --shell fish` если `fnm` найден в PATH, алиасы, интерактивные хуки `starship`, `fzf`, `zoxide`, `atuin`, `direnv` и сокращения Noctalia), `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf` и `~/.config/atuin/config.toml` (локальная история). Чужие файлы сохраняются в `*.backup.<время>.<суффикс>`, одинаковые не переписываются. Нет бинарника `fish` — стоп.
 5. **Bash.** Пакет `bash-completion`. `~/.bashrc` профиля `vps` для root и пользователя: первым блоком `exec fish` для интерактивной сессии без `SSH_ORIGINAL_COMMAND`, история 50000 записей, `EDITOR=vim`, Starship для Bash, те же алиасы, функции `mkcd` и `extract`, блок fnm, блок Go, защитные алиасы `rm -i`, `cp -i`, `mv -i`. Чужой `.bashrc` (без заголовка профиля) перед заменой копируется в `~/.bashrc.backup.<время>.<суффикс>`; `.bashrc`, написанный этим скриптом, заменяется без новой копии.
-6. **Go.** Закрепленный `go1.27.3` для `amd64` или `arm64` с `dl.google.com`: архив сверяется с SHA-256 из скрипта, распаковывается рядом с `/usr/local/go`, и только потом прежний каталог заменяется. `/etc/profile.d/golang.sh` с `GOROOT=/usr/local/go`, `GOPATH=$HOME/go` и PATH. Блок Go дописывается в `~/.bashrc`, только если там нет `GOROOT` (в `.bashrc` профиля он уже есть). Ошибка — стоп.
+6. **Go.** Закрепленный `go1.27.5` для `amd64` или `arm64` с `dl.google.com`: архив сверяется с SHA-256 из скрипта, распаковывается рядом с `/usr/local/go`, и только потом прежний каталог заменяется. `/etc/profile.d/golang.sh` с `GOROOT=/usr/local/go`, `GOPATH=$HOME/go` и PATH. Блок Go дописывается в `~/.bashrc`, только если там нет `GOROOT` (в `.bashrc` профиля он уже есть). Ошибка — стоп.
 7. **Node.js через fnm.** Нужны `curl` и `unzip`: недостающие скрипт сначала ставит и пропускает шаг с предупреждением, только если они так и не появились. Бинарник fnm 1.39.0 из релиза GitHub с проверкой SHA-256 ставится в `~/.local/share/fnm/fnm` для root и для пользователя (под его учетной записью через `su -`), затем `fnm install --lts --use`, `fnm default`, `corepack enable`, если он есть. В `~/.bashrc` блок fnm добавляется, только если там нет `FNM_PATH`. Старые NVM-настройки не мигрируются. Ошибка — предупреждение, скрипт продолжается.
 8. **RAM и размер swap.** Ставится `bc`. RAM меньше 3 GB: swap = 2 × RAM, `vm.swappiness = 60`; иначе swap = RAM / 2, `vm.swappiness = 10`. В обеих ветках результат округляется до целого числа GB (`printf %.0f` от `x + 0.5`): 3.9 GB RAM дает 2 GB swap.
 9. **Обновление и пакеты.** `apt-get update` и `upgrade -y`. Во все источники APT (`sources.list`, `*.list`, `*.sources`) с компонентом `main` добавляются `contrib`, `non-free`, `non-free-firmware`; файл переписывается только если что-то добавлено; сломанный после этого индекс — стоп. Пакеты: `wget curl git htop iotop sysstat net-tools iptables ufw irqbalance fail2ban python3-systemd unattended-upgrades apt-listchanges needrestart ncdu tree vim nano tmux zip unzip gnupg ca-certificates lsb-release cmake make gcc g++ python3-venv fzf ripgrep fd-find bat xz-utils xdg-user-dirs`; недоступный пакет дает предупреждение. `iptables`, `ip6tables`, `iptables-save`, `ip6tables-save` переключаются на `legacy` через `update-alternatives` (до включения UFW). Ссылки `/usr/bin/bat -> batcat` и `/usr/bin/fd -> fdfind`, если имен `bat` и `fd` нет.
 10. **Ядро.** Удаляются источник и ключ XanMod прежних версий. Debian 12: `/etc/apt/sources.list.d/debian-backports.sources` (deb822, `bookworm-backports`, `Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg`), `apt-get install -t bookworm-backports linux-image-<arch> linux-headers-<arch>`; если после установки версии пакетов не из backports — стоп. Debian 13: те же пакеты из основного репозитория; не установились — стоп.
 11. **Docker.** Удаляются `docker.io docker-doc docker-compose podman-docker containerd runc`. Ключ Docker принимается только с закрепленным отпечатком `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` в `/etc/apt/keyrings/docker.gpg`; источник `/etc/apt/sources.list.d/docker.sources` (deb822, `Architectures: $(dpkg --print-architecture)`); пакеты `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin` (ошибка — стоп). `/etc/docker/daemon.json`: `json-file` с `max-size 10m` и `max-file 3`, `overlay2`, BuildKit; `default-address-pools` и `default-ulimits` не задаются. Drop-in `docker.service.d/override.conf` заменяет `ExecStart` на `/usr/bin/dockerd -H unix:///var/run/docker.sock` (socket activation). Перед стартом завершаются старые `dockerd` (`pkill -9`), включаются `docker` и `docker.socket`, сокет получает `root:docker` и `660`, пользователь добавляется в группу `docker`.
-12. **sysctl и модули.** Если нет `/etc/sysctl.conf`, он создается; копия `/etc/sysctl.conf.backup.<дата>`. Буферы по RAM: при `free -m` меньше 3000 MB — `rmem_max`/`wmem_max` 33554432 и `rmem_default`/`wmem_default` 1048576, иначе 67108864 и 2097152. `/etc/modules-load.d/99-vps-modules.conf` (`tcp_bbr`, `tun`, `wireguard`) и `modprobe` сразу. `/etc/sysctl.d/99-vps-optimization.conf` применяется `sysctl -e -p`; параметры, которых нет в ядре, пропускаются.
+12. **sysctl и модули.** Если нет `/etc/sysctl.conf`, он создается; копия `/etc/sysctl.conf.backup.<дата>-<ЧЧММСС>`. Буферы по RAM: при `free -m` меньше 3000 MB — `rmem_max`/`wmem_max` 33554432 и `rmem_default`/`wmem_default` 1048576, иначе 67108864 и 2097152. `/etc/modules-load.d/99-vps-modules.conf` (`tcp_bbr`, `tun`, `wireguard`) и `modprobe` сразу. `/etc/sysctl.d/99-vps-optimization.conf` применяется `sysctl -e -p`; параметры, которых нет в ядре, пропускаются.
 
     <details>
     <summary>Значения /etc/sysctl.d/99-vps-optimization.conf</summary>
@@ -183,7 +183,7 @@ flowchart LR
 16. **Лимиты.** `/etc/security/limits.d/99-vps-limits.conf`: `nofile` и `nproc` 65535 для `*` и `root`, `memlock unlimited` для `*`. Это единственное место лимитов; `/etc/security/limits.conf` не меняется.
 17. **Автообновления.** `/etc/apt/apt.conf.d/50unattended-upgrades`: только `${distro_id}:${distro_codename}-security`, удаление неиспользуемых ядер и зависимостей, без автоматической перезагрузки. `/etc/apt/apt.conf.d/20auto-upgrades`: ежедневные списки и обновления, `AutocleanInterval 7`.
 18. **Журнал.** `/etc/systemd/journald.conf.d/00-journal-size.conf`: `SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`; `systemd-journald` перезапускается.
-19. **Закалка SSH** (стоп при ошибке). Копия `/etc/ssh/sshd_config.backup.<дата>`. Drop-in `/etc/ssh/sshd_config.d/00-optimize-hardening.conf`:
+19. **Закалка SSH** (стоп при ошибке). Копия `/etc/ssh/sshd_config.backup.<дата>-<ЧЧММСС>`. Drop-in `/etc/ssh/sshd_config.d/00-optimize-hardening.conf`:
 
     ```text
     # SSH Hardening - VPS Optimization
@@ -200,7 +200,7 @@ flowchart LR
     AllowUsers <user>
     ```
 
-    sshd берет первое прочитанное значение параметра, а `Include /etc/ssh/sshd_config.d/*.conf` в Debian стоит выше остальных строк `sshd_config` и читает drop-in по порядку имен. Поэтому файл назван `00-...` и читается раньше `50-cloud-init.conf` с `PasswordAuthentication yes`. Порядок проверки: `sshd -t`, затем `sshd -T` через `common_sshd_effective_mismatches` для `permitrootlogin no`, `passwordauthentication no`, `pubkeyauthentication yes`, `permitemptypasswords no`, `kbdinteractiveauthentication no`, `allowusers <user>`. Если `sshd -t` не прошел, значения задает файл, прочитанный раньше (`00-aaa.conf`, строка выше `Include` в `sshd_config`), `sshd_config` не подключает каталог drop-in или `sshd -T` не выполнился, скрипт называет расходящиеся параметры, возвращает прежний drop-in (или удаляет новый), не перезапускает sshd и останавливается. `sshd -T` без `-C` не раскрывает блоки `Match`: условия в них проверка не учитывает. При успехе перезапускается `ssh.service` (или `sshd.service`); неудачный перезапуск — стоп с сообщением, что конфигурация записана, но не активна. Drop-in `99-hardening.conf` прежних версий скриптов удаляется после записи нового, если `common_sshd_legacy_dropin_is_ours` узнает его: заголовок `# SSH Hardening - VPS Optimization` или `# Minimal Amnezia host SSH baseline`, либо ровно четыре строки мини-ПК (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowUsers <user>`); файл с тем же именем, но другим содержимым остается. Другие параметры sshd (`AllowTcpForwarding`, `MaxSessions`, `Port`) скрипт не задает: ваши drop-in остаются в силе. `X11Forwarding`, `ClientAlive*`, `MaxAuthTries` можно переопределить в drop-in с именем раньше по сортировке (например, `00-00-local.conf`); пять параметров входа и `AllowUsers` так переопределить нельзя — скрипт остановится на сверке.
+    sshd берет первое прочитанное значение параметра, а `Include /etc/ssh/sshd_config.d/*.conf` в Debian стоит выше остальных строк `sshd_config` и читает drop-in по порядку имен. Поэтому файл назван `00-...` и читается раньше `50-cloud-init.conf` с `PasswordAuthentication yes`. Порядок проверки: `sshd -t`, затем `sshd -T` через `common_sshd_effective_mismatches` для `permitrootlogin no`, `passwordauthentication no`, `pubkeyauthentication yes`, `permitemptypasswords no`, `kbdinteractiveauthentication no`, `allowusers <user>`. Если `sshd -t` не прошел, значения задает файл, прочитанный раньше (`00-aaa.conf`, строка выше `Include` в `sshd_config`), `sshd_config` не подключает каталог drop-in или `sshd -T` не выполнился, скрипт называет расходящиеся параметры, возвращает прежний drop-in (или удаляет новый), не перезапускает sshd и останавливается. `sshd -T` без `-C` не раскрывает блоки `Match`: условия в них проверка не учитывает. При успехе перезапускается `ssh.service` (или `sshd.service`); неудачный перезапуск — стоп с сообщением, что конфигурация записана, но не активна. Drop-in `99-hardening.conf` прежних версий скриптов удаляется после записи нового, если `common_sshd_legacy_dropin_is_ours` узнает его по заголовку `# SSH Hardening - VPS Optimization` (или заголовку прежнего универсального профиля) либо по ровно четырем строкам мини-ПК (`PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `AllowUsers <user>`); файл с тем же именем, но другим содержимым остается. Другие параметры sshd (`AllowTcpForwarding`, `MaxSessions`, `Port`) скрипт не задает: ваши drop-in остаются в силе. `X11Forwarding`, `ClientAlive*`, `MaxAuthTries` можно переопределить в drop-in с именем раньше по сортировке (например, `00-00-local.conf`); пять параметров входа и `AllowUsers` так переопределить нельзя — скрипт остановится на сверке.
 20. **tmpfs.** Если в `/etc/fstab` нет `tmpfs /tmp`, дописываются `/tmp` (1G, `nosuid,nodev`, без `noexec`) и `/var/tmp` (512M, `noexec`). Монтируются после перезагрузки.
 21. **Службы.** `bluetooth`, `cups`, `avahi-daemon` выключаются и останавливаются, если были включены.
 22. **Планировщики I/O.** `/etc/udev/rules.d/60-ioschedulers.conf`: NVMe — `none`, `nr_requests 1024`, `read_ahead_kb 256`, `rq_affinity 2`; SATA SSD — `mq-deadline`, `nr_requests 512`, `read_ahead_kb 128`, `rq_affinity 2`; HDD — `bfq`, `read_ahead_kb 256`. `udevadm control --reload-rules` и `udevadm trigger`.
@@ -210,7 +210,7 @@ flowchart LR
 
 ## Файлы, которые пишет скрипт
 
-`<дата>` — `date +%F` (ГГГГ-ММ-ДД). Копии с таким именем делаются один раз в день: `cp` перезаписывает копию того же дня.
+`<дата>` — `date +%F` (ГГГГ-ММ-ДД); у `/etc/ssh/sshd_config` и `/etc/sysctl.conf` в имени есть еще время (`<дата>-<ЧЧММСС>`), поэтому копии не перезаписываются при повторном запуске в тот же день. Остальные копии с именем `<дата>` делаются один раз в день: `cp` перезаписывает копию того же дня.
 
 | Путь | Что | Как откатить |
 |---|---|---|
@@ -222,10 +222,12 @@ flowchart LR
 | `~<user>/.ssh/authorized_keys` | строка с ключом | удалить строку |
 | `/etc/locale.gen`, `/etc/default/locale` (Debian 12) или `/etc/locale.conf` (Debian 13), `/etc/profile.d/locale.sh` | `en_US.UTF-8` и `ru_RU.UTF-8`, `LANG`, `LANGUAGE` | `update-locale LANG=<прежняя>`; удалить `locale.sh`; строки в `locale.gen` закомментировать и выполнить `locale-gen` |
 | `/etc/hostname`, `/etc/hosts`, `/etc/localtime`, `/etc/timezone` | hostname и часовой пояс (только если введены) | `hostnamectl set-hostname <прежнее>`, `timedatectl set-timezone <прежний>` |
-| `~/.config/starship.toml`, `~/.config/fish/config.fish` (root и `<user>`) | пресет и конфигурация Fish | удалить; `apt-get purge fish` |
+| `~/.config/starship.toml`, `~/.config/fish/config.fish`, `~/.config/kitty/kitty.conf`, `~/.config/kitty/themes/noctalia.conf`, `~/.config/fontconfig/fonts.conf`, `~/.config/atuin/config.toml` (root и `<user>`) | терминальный профиль Noctalia LightGray и конфигурация Fish | удалить; `apt-get purge fish`; `rm -rf /usr/local/share/fonts/JetBrainsMonoNerd` |
+| `~/.config/*.backup.<время>.<суффикс>`, `~/.bashrc.backup.<время>.<суффикс>` | копии чужих конфигов перед заменой | вернуть копию на место |
+| `/usr/local/share/fonts/JetBrainsMonoNerd`, пакет `fonts-jetbrains-mono` | JetBrainsMono Nerd Font 3.5.1 и моноширинный JetBrains Mono | `rm -rf` каталога, `apt-get purge fonts-jetbrains-mono`, `fc-cache -f` |
 | `~/.bashrc` (root и `<user>`), `~/.bashrc.backup.<время>.<суффикс>` | `.bashrc` профиля и копия прежнего | вернуть копию на место |
-| `/usr/local/bin/starship` (если нет пакета Debian) | Starship 1.27.0 | удалить |
-| `/usr/local/go`, `/etc/profile.d/golang.sh` | Go 1.27.3 | `rm -rf /usr/local/go`, удалить `golang.sh` и блок `# Go configuration` в `~/.bashrc` |
+| `/usr/local/bin/starship` (если нет пакета Debian) | Starship 1.28.0 | удалить |
+| `/usr/local/go`, `/etc/profile.d/golang.sh` | Go 1.27.5 | `rm -rf /usr/local/go`, удалить `golang.sh` и блок `# Go configuration` в `~/.bashrc` |
 | `~/.local/share/fnm`, `~/.local/state/fnm-runtime` (root и `<user>`) | fnm и Node.js LTS | удалить каталоги и блок `# fnm` в `~/.bashrc` |
 | `/etc/apt/sources.list`, `/etc/apt/sources.list.d/*.list`, `*.sources` | компоненты `contrib non-free non-free-firmware` | убрать компоненты из строк `deb`/`Components:` |
 | `/etc/apt/sources.list.d/debian-backports.sources` (Debian 12) | источник `bookworm-backports` | удалить файл; затем `apt-get install linux-image-$(dpkg --print-architecture)/bookworm`, перезагрузка в ядро bookworm и `apt-get purge 'linux-image-*+bpo*' 'linux-headers-*+bpo*'` |
@@ -234,7 +236,7 @@ flowchart LR
 | `/etc/apt/keyrings/docker.gpg`, `/etc/apt/sources.list.d/docker.sources` | репозиторий Docker | удалить оба файла |
 | `/etc/docker/daemon.json`, `/etc/docker/daemon.json.backup.<дата>[.N]` | настройки dockerd, копия прежнего файла при изменении | вернуть копию; `apt-get purge docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin` |
 | `/etc/systemd/system/docker.service.d/override.conf` | `ExecStart` для socket activation | удалить, `systemctl daemon-reload` |
-| `/etc/sysctl.conf` (если отсутствовал), `/etc/sysctl.conf.backup.<дата>` | заглушка и копия | вернуть копию |
+| `/etc/sysctl.conf` (если отсутствовал), `/etc/sysctl.conf.backup.<дата>-<ЧЧММСС>` | заглушка и копия | вернуть копию |
 | `/etc/modules-load.d/99-vps-modules.conf` | `tcp_bbr`, `tun`, `wireguard` | удалить |
 | `/etc/sysctl.d/99-vps-optimization.conf` | sysctl из таблицы выше | удалить, `sysctl --system`, перезагрузка для возврата умолчаний ядра |
 | `/swapfile`, строка `/swapfile none swap sw 0 0` в `/etc/fstab` | swap-файл | `swapoff /swapfile`, `rm /swapfile`, удалить строку |
@@ -243,7 +245,7 @@ flowchart LR
 | `/etc/security/limits.d/99-vps-limits.conf` | лимиты 65535 | удалить |
 | `/etc/apt/apt.conf.d/50unattended-upgrades`, `20auto-upgrades` | автообновления безопасности | `apt-get purge unattended-upgrades` или удалить файлы |
 | `/etc/systemd/journald.conf.d/00-journal-size.conf` | лимиты журнала | удалить, `systemctl restart systemd-journald` |
-| `/etc/ssh/sshd_config.backup.<дата>` | копия `sshd_config` (сам файл не меняется) | — |
+| `/etc/ssh/sshd_config.backup.<дата>-<ЧЧММСС>` | копия `sshd_config` (сам файл не меняется) | — |
 | `/etc/ssh/sshd_config.d/00-optimize-hardening.conf` | закалка SSH; `99-hardening.conf` прежних версий удаляется | удалить, `sshd -t`, `systemctl restart ssh` |
 | `/etc/fstab` | строки tmpfs для `/tmp` и `/var/tmp` | удалить строки, перезагрузка |
 | `/etc/udev/rules.d/60-ioschedulers.conf` | планировщики I/O | удалить, `udevadm control --reload-rules`, перезагрузка |
@@ -295,9 +297,11 @@ journalctl --disk-usage
 # Инструменты (от пользователя, в новой сессии)
 sudo -l             # (ALL) NOPASSWD: ALL
 docker ps           # без sudo
-go version          # go1.27.3
+go version          # go1.27.5
 fnm --version && node --version
 echo $SHELL; fish --version   # SHELL остается /bin/bash, интерактивная сессия в Fish
+fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
+starship --version          # 1.28.0 на Debian 12 или пакет Debian 13
 ```
 
 ## Повторный запуск и откат
@@ -306,7 +310,7 @@ echo $SHELL; fish --version   # SHELL остается /bin/bash, интерак
 
 - Существующий пользователь не пересоздается; ключ не дублируется в `authorized_keys`; sudoers перезаписываются тем же содержимым через `visudo -cf`.
 - Локали генерируются с `--keep-existing`; hostname и часовой пояс остаются, если нажать Enter.
-- `.bashrc` профиля заменяется без новой копии (копия делается только для чужого файла); `config.fish` и `starship.toml` перезаписываются.
+- `.bashrc` профиля заменяется без новой копии (копия делается только для чужого файла); конфиги терминального профиля (`config.fish`, `starship.toml`, kitty, fontconfig, atuin) переписываются только при отличии; чужие файлы получают копию `<файл>.backup.<время>.<суффикс>`.
 - Go заменяется той же закрепленной версией; блоки Go и fnm в `.bashrc` не дублируются (`grep GOROOT`, `grep FNM_PATH`).
 - fnm и Node.js LTS ставятся заново под пользователем.
 - Источники APT переписываются только при добавлении компонента; источники backports и Docker — тем же содержимым.

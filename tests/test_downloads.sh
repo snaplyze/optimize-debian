@@ -4,7 +4,7 @@
 # are real. The embedded copies in optimize_*.sh are compared with lib/ by
 # tests/test_embedded_copies.sh, so these tests cover the copies too.
 # Some tests narrow PATH inside a command substitution on purpose (SC2030, SC2031).
-# shellcheck disable=SC1091,SC2034,SC2030,SC2031
+# shellcheck disable=SC1091,SC2034,SC2030,SC2031,SC2329
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -217,6 +217,12 @@ test_pins() {
     for tool in cuda-keyring-debian12 cuda-keyring-debian13; do
         common_pinned_download "$tool" amd64 >/dev/null || fail "$tool must be pinned for amd64"
     done
+    for arch in amd64 arm64; do
+        pin="$(common_pinned_download nerd-font-jetbrains-mono "$arch")" || fail "the Nerd Font must be pinned for $arch"
+        read -r url sum <<<"$pin"
+        [[ "$url" == https://* ]] || fail "the Nerd Font URL must be HTTPS: $url"
+        [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "the Nerd Font must have a SHA-256: $sum"
+    done
     if common_pinned_download starship armhf >/dev/null; then
         fail "an unpinned architecture must return 1"
     fi
@@ -307,6 +313,53 @@ test_install_starship() {
     )"
     [ "$status" = 1 ] || fail "a substituted starship must fail, got $status"
     [ ! -e "$COMMON_STARSHIP_BIN" ] || fail "a substituted starship must not be installed"
+}
+
+test_install_nerd_font() {
+    local build="$TEST_DIR/nerdfont-build" archive="$TEST_DIR/JetBrainsMono.tar.xz"
+    local dest="$TEST_DIR/nerdfont-dest" skipped="$TEST_DIR/nerdfont-skipped"
+
+    mkdir -p "$build"
+    printf 'fake nerd font\n' > "$build/JetBrainsMonoNerdFontMono-Regular.ttf"
+    if ! tar -cJf "$archive" -C "$build" JetBrainsMonoNerdFontMono-Regular.ttf 2>/dev/null; then
+        fail "xz is required to build the Nerd Font test archive"
+    fi
+    (
+        fc-list() { return 1; }
+        fc-cache() { :; }
+        common_fetch_pinned() {
+            [ "$1" = nerd-font-jetbrains-mono ] || { printf 'unexpected pin request: %s\n' "$1" >&2; return 1; }
+            cp "$archive" "$2"
+        }
+        COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
+    ) || fail "the Nerd Font must install from the pinned archive"
+    [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] || fail "the Nerd Font TTF must be installed"
+    [ "$(stat -c %a "$dest/JetBrainsMonoNerdFontMono-Regular.ttf")" = 644 ] || fail "the Nerd Font must be mode 644"
+
+    (
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
+        common_fetch_pinned() { return 1; }
+        COMMON_NERD_FONT_DIR="$skipped" common_install_nerd_font
+    ) || fail "an installed Nerd Font must skip the download"
+    [ ! -e "$skipped" ] || fail "an installed Nerd Font must not create the target directory"
+
+    # With fc-list absent, the installed file in the destination is the fallback.
+    (
+        fc-list() { return 1; }
+        common_fetch_pinned() { return 99; }
+        COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
+    ) || fail "the font in the destination must make installation idempotent without fc-list"
+
+    # An archive without TTF files is rejected without creating the destination.
+    mkdir -p "$TEST_DIR/nerdfont-empty-build"
+    printf 'not a font\n' > "$TEST_DIR/nerdfont-empty-build/README.txt"
+    tar -cJf "$TEST_DIR/JetBrainsMono-empty.tar.xz" -C "$TEST_DIR/nerdfont-empty-build" README.txt
+    (
+        fc-list() { return 1; }
+        common_fetch_pinned() { cp "$TEST_DIR/JetBrainsMono-empty.tar.xz" "$2"; }
+        COMMON_NERD_FONT_DIR="$TEST_DIR/nerdfont-empty-dest" common_install_nerd_font
+    ) >/dev/null 2>&1 && fail "an archive without TTF files must fail"
+    [ ! -e "$TEST_DIR/nerdfont-empty-dest" ] || fail "a font archive without TTF files must not create the destination"
 }
 
 test_install_go() {
@@ -495,6 +548,7 @@ main() {
     test_pins
     test_fetch_pinned_binary
     test_install_starship
+    test_install_nerd_font
     test_install_go
     test_temp_dirs_are_removed_on_exit
     test_install_apt_key

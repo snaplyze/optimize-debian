@@ -19,7 +19,8 @@ test_no_crlf_in_shell_or_docs() {
         cd "$ROOT_DIR"
         find . \
             -path './.git' -prune -o \
-            -type f \( -name '*.sh' -o -name '*.md' -o -name '.gitignore' -o -name '.gitattributes' \) \
+            -type f \( -name '*.sh' -o -name '*.md' -o -name '*.yml' -o -name '*.yaml' -o -name '*.txt' \
+                -o -name '.gitignore' -o -name '.gitattributes' -o -name '.editorconfig' \) \
             -printf '%P\n'
     )
 }
@@ -147,6 +148,25 @@ test_readme_lists_script_versions() {
     done
 }
 
+
+# The old brand name must stay gone from the whole tracked tree (case-insensitive).
+test_no_removed_vpn_brand() {
+    local file brand="amnezia"
+    brand+="vpn"
+
+    while IFS= read -r file; do
+        if LC_ALL=C grep -Iqi "$brand" "$ROOT_DIR/$file"; then
+            fail "removed VPN brand still appears in $file"
+        fi
+        case "$file" in
+            *.sh|tests/*|docs/plan.md|CHANGELOG.md) continue ;;
+        esac
+        if LC_ALL=C grep -Iqi 'amnezia' "$ROOT_DIR/$file"; then
+            fail "removed VPN profile or brand still appears in $file"
+        fi
+    done < <(list_repository_files "$ROOT_DIR")
+}
+
 main() {
     test_no_crlf_in_shell_or_docs
     test_no_trailing_whitespace
@@ -156,6 +176,7 @@ main() {
     test_embedded_tui_auto_backend_matches_gum_style
     test_optimizer_visual_shell_uses_clean_style
     test_readme_lists_script_versions
+    test_no_removed_vpn_brand
     printf 'tests/test_repository_hygiene.sh: OK\n'
 }
 
