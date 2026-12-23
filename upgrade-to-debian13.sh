@@ -71,6 +71,7 @@ NETFILTER_PERSISTENT_WAS_ACTIVE=false
 HAD_FIREWALLD=false
 FIREWALLD_WAS_ENABLED=false
 FIREWALLD_WAS_ACTIVE=false
+HELD_PACKAGES_PENDING=false
 TEE_PID=""
 
 parse_args() {
@@ -112,6 +113,12 @@ cleanup_logging() {
     local attempts=0
 
     trap - EXIT
+
+    # Hold-пакеты, снятые на шаге, возвращаем и при аварийном завершении.
+    if [[ "$HELD_PACKAGES_PENDING" == true ]]; then
+        restore_held_packages nonfatal || true
+        HELD_PACKAGES_PENDING=false
+    fi
 
     # Подсказку печатаем до возврата stdout/stderr, чтобы она попала и в лог
     if ((exit_code != 0)) && [[ -n "$UPGRADE_PHASE" ]]; then
@@ -1226,6 +1233,7 @@ handle_held_packages() {
             if ! printf '%s\n' "${held_packages[@]}" >"$BKP_DIR/hold-packages.txt"; then
                 die "Не удалось сохранить список hold-пакетов в $BKP_DIR/hold-packages.txt"
             fi
+            HELD_PACKAGES_PENDING=true
             for pkg in "${held_packages[@]}"; do
                 if ! apt-mark unhold "$pkg"; then
                     die "Не удалось снять hold с пакета $pkg (список сохранен: $BKP_DIR/hold-packages.txt)"
@@ -1238,10 +1246,13 @@ handle_held_packages() {
     fi
 }
 
-# Восстанавливает hold-пакеты, снятые handle_held_packages, после успешного шага.
+# Восстанавливает hold-пакеты, снятые handle_held_packages. С аргументом nonfatal
+# (EXIT-ловушка) не завершает скрипт, а сообщает об ошибке и возвращает 1.
 restore_held_packages() {
+    local mode="${1:-fatal}"
     local hold_file="$BKP_DIR/hold-packages.txt"
     local pkg
+    local failed=0
     local -a held_packages=()
 
     [[ -f "$hold_file" ]] || return 0
@@ -1250,15 +1261,24 @@ restore_held_packages() {
         held_packages+=("$pkg")
     done <"$hold_file"
     if ((${#held_packages[@]} == 0)); then
+        HELD_PACKAGES_PENDING=false
         return 0
     fi
 
     log "Восстановление hold-пакетов: ${held_packages[*]}"
     for pkg in "${held_packages[@]}"; do
         if ! apt-mark hold "$pkg"; then
-            die "Не удалось восстановить hold пакета $pkg (список: $hold_file)"
+            if [[ "$mode" == fatal ]]; then
+                die "Не удалось восстановить hold пакета $pkg (список: $hold_file)"
+            fi
+            err "Не удалось восстановить hold пакета $pkg (список: $hold_file)"
+            failed=1
         fi
     done
+    if ((failed)); then
+        return 1
+    fi
+    HELD_PACKAGES_PENDING=false
     log "Hold-пакеты восстановлены"
 }
 

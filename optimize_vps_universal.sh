@@ -574,11 +574,15 @@ common_temp_dir() {
 }
 # Removes the directories of common_temp_dir that are still there.
 common_remove_temp_dirs() {
-    local dir
+    local dir restore_dir=""
 
     if [ -n "${COMMON_GO_SWAP_PREFIX:-}" ] && [ -n "${COMMON_GO_SWAP_BACKUP:-}" ] &&
         [ -e "$COMMON_GO_SWAP_BACKUP" ] && [ ! -e "$COMMON_GO_SWAP_PREFIX" ]; then
-        mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null || true
+        if ! mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null; then
+            restore_dir="$(dirname "$COMMON_GO_SWAP_BACKUP")"
+            common_keep_temp_dir "$restore_dir"
+            warn "Could not restore the previous Go from $COMMON_GO_SWAP_BACKUP to $COMMON_GO_SWAP_PREFIX; it is kept in $restore_dir"
+        fi
     fi
     COMMON_GO_SWAP_PREFIX=""
     COMMON_GO_SWAP_BACKUP=""
@@ -2002,14 +2006,10 @@ common_install_starship() {
 # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
 common_install_nerd_font() {
     local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
-    local tmp_dir font font_list status=0 marker
+    local tmp_dir font font_name font_tmp marker marker_tmp status=0
 
     marker="$dest/.optimize-debian-nerd-font-3.5.1"
     if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] && [ -f "$marker" ]; then
-        return 0
-    fi
-    font_list="$(fc-list 2>/dev/null || true)"
-    if command -v fc-list >/dev/null 2>&1 && grep -Fq 'JetBrainsMono Nerd Font Mono' <<<"$font_list"; then
         return 0
     fi
     common_temp_dir tmp_dir || return 1
@@ -2031,14 +2031,37 @@ common_install_nerd_font() {
         error "Could not create the font directory $dest"
         return 1
     fi
+    # An old marker must not make a partially replaced set look complete.
+    if ! rm -f "$marker"; then
+        rm -rf "$tmp_dir"
+        error "Could not reset the completion marker in $dest"
+        return 1
+    fi
     while IFS= read -r -d '' font; do
-        if ! install -m 0644 "$font" "$dest/$(basename "$font")"; then
+        font_name="$(basename "$font")"
+        font_tmp=""
+        if ! font_tmp="$(mktemp "$dest/.$font_name.XXXXXX")"; then
+            status=1
+            break
+        fi
+        if ! install -m 0644 "$font" "$font_tmp" || ! mv -fT "$font_tmp" "$dest/$font_name"; then
+            rm -f "$font_tmp"
             status=1
             break
         fi
     done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
+    marker_tmp=""
+    if [ "$status" -eq 0 ]; then
+        if ! marker_tmp="$(mktemp "$dest/.nerd-font-marker.XXXXXX")" ||
+            ! printf '%s\n' '3.5.1' > "$marker_tmp" ||
+            ! chmod 0644 "$marker_tmp" ||
+            ! mv -fT "$marker_tmp" "$marker"; then
+            [ -z "$marker_tmp" ] || rm -f "$marker_tmp"
+            status=1
+        fi
+    fi
     rm -rf "$tmp_dir"
-    if [ "$status" -ne 0 ] || ! printf '%s\n' '3.5.1' > "$marker"; then
+    if [ "$status" -ne 0 ]; then
         error "Could not install the JetBrainsMono Nerd Font into $dest"
         return 1
     fi

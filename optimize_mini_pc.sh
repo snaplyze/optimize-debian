@@ -168,6 +168,49 @@ if ! declare -F common_generate_utf8_locales >/dev/null; then
         done
         return 0
     }
+
+    common_append_user_block() {
+        local user="${1:-}" home="${2:-}" file="${3:-}" marker="${4:-}"
+        local target tmp block
+
+        [ -n "$user" ] && [ -n "$home" ] && [ -n "$file" ] && [ -n "$marker" ] || return 1
+        block="$(cat)" || return 1
+        [ -n "$block" ] || return 1
+        [ -d "$home" ] || return 1
+        if ! common_reject_symlink_path "$home"; then
+            warn "Refusing to append ${file} through a symlinked home path: ${home}"
+            return 1
+        fi
+        target="$home/$file"
+        if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+            return 0
+        fi
+        if [ -L "$target" ] || [ ! -f "$target" ]; then
+            warn "Refusing to append to ${target}: not a regular file"
+            return 1
+        fi
+        if grep -Eq -- "$marker" "$target"; then
+            return 0
+        fi
+        tmp="$(mktemp "$home/.${file}.XXXXXX")" || return 1
+        if ! cat "$target" > "$tmp" ||
+            { [ -s "$tmp" ] && [ "$(tail -c 1 "$tmp" | wc -l)" -eq 0 ] && ! printf '\n' >> "$tmp"; } ||
+            ! printf '%s\n' "$block" >> "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        if ! chmod --reference="$target" "$tmp" 2>/dev/null; then
+            chmod 0644 "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+        fi
+        if [ "$user" != root ] && ! chown "$user:" "$tmp" 2>/dev/null; then
+            rm -f "$tmp"
+            return 1
+        fi
+        if ! mv -fT "$tmp" "$target"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    }
 fi
 
 if ! declare -F common_is_supported_debian_version >/dev/null; then
@@ -681,11 +724,15 @@ if ! declare -F common_temp_dir >/dev/null; then
 
     # Removes the directories of common_temp_dir that are still there.
     common_remove_temp_dirs() {
-        local dir
+        local dir restore_dir=""
 
         if [ -n "${COMMON_GO_SWAP_PREFIX:-}" ] && [ -n "${COMMON_GO_SWAP_BACKUP:-}" ] &&
             [ -e "$COMMON_GO_SWAP_BACKUP" ] && [ ! -e "$COMMON_GO_SWAP_PREFIX" ]; then
-            mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null || true
+            if ! mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null; then
+                restore_dir="$(dirname "$COMMON_GO_SWAP_BACKUP")"
+                common_keep_temp_dir "$restore_dir"
+                warn "Could not restore the previous Go from $COMMON_GO_SWAP_BACKUP to $COMMON_GO_SWAP_PREFIX; it is kept in $restore_dir"
+            fi
         fi
         COMMON_GO_SWAP_PREFIX=""
         COMMON_GO_SWAP_BACKUP=""
@@ -853,14 +900,10 @@ if ! declare -F common_temp_dir >/dev/null; then
     # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
     common_install_nerd_font() {
         local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
-        local tmp_dir font font_list status=0 marker
+        local tmp_dir font font_name font_tmp marker marker_tmp status=0
 
         marker="$dest/.optimize-debian-nerd-font-3.5.1"
         if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] && [ -f "$marker" ]; then
-            return 0
-        fi
-        font_list="$(fc-list 2>/dev/null || true)"
-        if command -v fc-list >/dev/null 2>&1 && grep -Fq 'JetBrainsMono Nerd Font Mono' <<<"$font_list"; then
             return 0
         fi
         common_temp_dir tmp_dir || return 1
@@ -882,14 +925,37 @@ if ! declare -F common_temp_dir >/dev/null; then
             error "Could not create the font directory $dest"
             return 1
         fi
+        # An old marker must not make a partially replaced set look complete.
+        if ! rm -f "$marker"; then
+            rm -rf "$tmp_dir"
+            error "Could not reset the completion marker in $dest"
+            return 1
+        fi
         while IFS= read -r -d '' font; do
-            if ! install -m 0644 "$font" "$dest/$(basename "$font")"; then
+            font_name="$(basename "$font")"
+            font_tmp=""
+            if ! font_tmp="$(mktemp "$dest/.$font_name.XXXXXX")"; then
+                status=1
+                break
+            fi
+            if ! install -m 0644 "$font" "$font_tmp" || ! mv -fT "$font_tmp" "$dest/$font_name"; then
+                rm -f "$font_tmp"
                 status=1
                 break
             fi
         done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
+        marker_tmp=""
+        if [ "$status" -eq 0 ]; then
+            if ! marker_tmp="$(mktemp "$dest/.nerd-font-marker.XXXXXX")" ||
+                ! printf '%s\n' '3.5.1' > "$marker_tmp" ||
+                ! chmod 0644 "$marker_tmp" ||
+                ! mv -fT "$marker_tmp" "$marker"; then
+                [ -z "$marker_tmp" ] || rm -f "$marker_tmp"
+                status=1
+            fi
+        fi
         rm -rf "$tmp_dir"
-        if [ "$status" -ne 0 ] || ! printf '%s\n' '3.5.1' > "$marker"; then
+        if [ "$status" -ne 0 ]; then
             error "Could not install the JetBrainsMono Nerd Font into $dest"
             return 1
         fi
@@ -2677,10 +2743,17 @@ calculate_swap_size_gb() {
     if awk -v ram="$total_ram_gb" 'BEGIN { exit !(ram >= 12) }'; then
         swap_size=4
     else
-        swap_size="$(LC_NUMERIC=C awk -v ram="$total_ram_gb" 'BEGIN { printf "%.0f", (ram / 2) + 0.5 }')"
-        if [ "$swap_size" -lt 1 ]; then
-            swap_size=2
-        fi
+        swap_size="$(LC_NUMERIC=C awk -v ram="$total_ram_gb" 'BEGIN {
+            half = ram / 2
+            size = int(half)
+            if (size < half) {
+                size++
+            }
+            if (size < 2) {
+                size = 2
+            }
+            print size
+        }')"
     fi
     printf '%s\n' "$swap_size"
 }
@@ -3202,6 +3275,13 @@ install_fnm_for_user() {
     local username=$1
     local user_home
     user_home=$(common_user_home "$username" || echo "/home/$username")
+    if ! common_reject_symlink_path "$user_home" ||
+        ! common_reject_symlink_path "$user_home/.local/share/fnm" ||
+        ! common_reject_symlink_path "$user_home/.local/state/fnm-runtime" ||
+        ! common_reject_symlink_path "$user_home/.npm"; then
+        warn "Refusing to install fnm through a symlinked home path for $username: $user_home"
+        return 1
+    fi
     log "Installing fnm for user: $username"
 
     local fnm_dir fnm_install_script
@@ -3263,8 +3343,9 @@ FNMINSTALL
         warn "fnm/Node installation failed for $username"
         return 1
     fi
-    if [ -f "$user_home/.bashrc" ] && ! grep -q "FNM_PATH" "$user_home/.bashrc"; then
-         cat >> "$user_home/.bashrc" <<'FNMRC'
+    if [ -f "$user_home/.bashrc" ] || [ -L "$user_home/.bashrc" ]; then
+        local fnm_block
+        read -r -d '' fnm_block <<'FNMRC' || true
 
 # fnm (Fast Node Manager) - Native binary, no lazy-loading needed
 export FNM_PATH="$HOME/.local/share/fnm"
@@ -3278,7 +3359,11 @@ if command -v fnm >/dev/null 2>&1; then
 eval "$(fnm env --use-on-cd --shell bash)"
 fi
 FNMRC
-         chown "$username:$username" "$user_home/.bashrc"
+        if ! common_append_user_block "$username" "$user_home" ".bashrc" "FNM_PATH" <<<"$fnm_block"; then
+            rm -f "$fnm_install_script"
+            warn "Could not update ${user_home}/.bashrc for $username"
+            return 1
+        fi
     fi
 
     local fnm_bin="$user_home/.local/share/fnm/fnm"
@@ -3294,7 +3379,7 @@ FNMRC
             chown_failed=1
         fi
     done
-    if [ -f "$user_home/.bashrc" ] && ! chown "$username:$username" "$user_home/.bashrc" 2>/dev/null; then
+    if [ -f "$user_home/.bashrc" ] && [ ! -L "$user_home/.bashrc" ] && ! chown "$username:$username" "$user_home/.bashrc" 2>/dev/null; then
         warn "Could not change ownership of ${user_home}/.bashrc to ${username}"
         chown_failed=1
     fi
@@ -3962,27 +4047,32 @@ GOEOF
     chmod +x /etc/profile.d/golang.sh
 
     # Add to .bashrc for root
-    if [ -f /root/.bashrc ] && ! grep -q "GOROOT" /root/.bashrc; then
-        cat >> /root/.bashrc <<'GORC'
+    if [ -f /root/.bashrc ] || [ -L /root/.bashrc ]; then
+        read -r -d '' go_block <<'GORC' || true
 
 # Go configuration
 export GOROOT=/usr/local/go
 export GOPATH=$HOME/go
 export PATH=$GOROOT/bin:$GOPATH/bin:$PATH
 GORC
+        if ! common_append_user_block root /root ".bashrc" "GOROOT" <<<"$go_block"; then
+            warn "Could not update /root/.bashrc for Go"
+        fi
     fi
 
     # Add to .bashrc for new user
     USER_HOME=$(common_user_home "$NEW_USER" || echo "/home/$NEW_USER")
-    if [ -f "$USER_HOME/.bashrc" ] && ! grep -q "GOROOT" "$USER_HOME/.bashrc"; then
-         cat >> "$USER_HOME/.bashrc" <<'GORC'
+    if [ -f "$USER_HOME/.bashrc" ] || [ -L "$USER_HOME/.bashrc" ]; then
+        read -r -d '' go_block <<'GORC' || true
 
 # Go configuration
 export GOROOT=/usr/local/go
 export GOPATH=$HOME/go
 export PATH=$GOROOT/bin:$GOPATH/bin:$PATH
 GORC
-        chown "$NEW_USER:$NEW_USER" "$USER_HOME/.bashrc"
+        if ! common_append_user_block "$NEW_USER" "$USER_HOME" ".bashrc" "GOROOT" <<<"$go_block"; then
+            warn "Could not update ${USER_HOME}/.bashrc for Go"
+        fi
     fi
 
     log "Go ${GO_VERSION} installed successfully"

@@ -343,12 +343,16 @@ test_install_nerd_font() {
     [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] || fail "the Nerd Font TTF must be installed"
     [ "$(stat -c %a "$dest/JetBrainsMonoNerdFontMono-Regular.ttf")" = 644 ] || fail "the Nerd Font must be mode 644"
 
+    # fc-list may see an older or partial family (for example from another package): it must
+    # not replace the pinned install or bypass its completion marker.
     (
         fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
-        common_fetch_pinned() { return 1; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$archive" "$2"; }
         COMMON_NERD_FONT_DIR="$skipped" common_install_nerd_font
-    ) || fail "an installed Nerd Font must skip the download"
-    [ ! -e "$skipped" ] || fail "an installed Nerd Font must not create the target directory"
+    ) || fail "fc-list must not replace the pinned Nerd Font install"
+    [ -f "$skipped/JetBrainsMonoNerdFontMono-Regular.ttf" ] || fail "the pinned font must be installed when fc-list reports the family"
+    [ -f "$skipped/.optimize-debian-nerd-font-3.5.1" ] || fail "the pinned font install must write its marker"
 
     # With fc-list absent, a complete destination (with the completion marker) is idempotent.
     (
@@ -361,19 +365,51 @@ test_install_nerd_font() {
     # repaired rather than trusted; a failed download must fail instead of reporting success.
     rm -f "$dest/.optimize-debian-nerd-font-3.5.1"
     if (
-        fc-list() { return 1; }
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
         common_fetch_pinned() { return 99; }
         COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
     ) >/dev/null 2>&1; then
-        fail "a partial Nerd Font install must not be treated as complete"
+        fail "a partial Nerd Font install must not be treated as complete even when fc-list sees it"
     fi
     (
-        fc-list() { return 1; }
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
         fc-cache() { :; }
         common_fetch_pinned() { cp "$archive" "$2"; }
         COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
     ) || fail "a partial Nerd Font install must be repaired"
     [ -f "$dest/.optimize-debian-nerd-font-3.5.1" ] || fail "the completed Nerd Font must get a completion marker"
+
+    # A failure while replacing part of the set leaves no marker and no temp file; a later run
+    # repairs the set and writes the marker only after every TTF is in place.
+    two_build="$TEST_DIR/nerdfont-two-build"
+    two_archive="$TEST_DIR/JetBrainsMono-two.tar.xz"
+    failed_dest="$TEST_DIR/nerdfont-failed-dest"
+    mkdir -p "$two_build" "$failed_dest"
+    printf 'new regular\n' > "$two_build/JetBrainsMonoNerdFontMono-Regular.ttf"
+    printf 'new bold\n' > "$two_build/JetBrainsMonoNerdFontMono-Bold.ttf"
+    tar -cJf "$two_archive" -C "$two_build" JetBrainsMonoNerdFontMono-Regular.ttf JetBrainsMonoNerdFontMono-Bold.ttf
+    printf 'old regular\n' > "$failed_dest/JetBrainsMonoNerdFontMono-Regular.ttf"
+    status="$(
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$two_archive" "$2"; }
+        mv() {
+            [ "${3:-}" != "$failed_dest/JetBrainsMonoNerdFontMono-Bold.ttf" ] || return 1
+            command mv "$@"
+        }
+        COMMON_NERD_FONT_DIR="$failed_dest" run_status common_install_nerd_font
+    )"
+    [ "$status" = 1 ] || fail "a failed font replacement must fail, got $status"
+    [ ! -e "$failed_dest/.optimize-debian-nerd-font-3.5.1" ] || fail "a failed font replacement must not write the marker"
+    [ -z "$(find "$failed_dest" -maxdepth 1 -name '.*' -print -quit)" ] || fail "a failed font replacement must not leave temp files"
+    (
+        fc-list() { return 1; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$two_archive" "$2"; }
+        COMMON_NERD_FONT_DIR="$failed_dest" common_install_nerd_font
+    ) || fail "a failed font replacement must be repairable"
+    [ -f "$failed_dest/JetBrainsMonoNerdFontMono-Bold.ttf" ] || fail "the repair must install every TTF"
+    [ -f "$failed_dest/.optimize-debian-nerd-font-3.5.1" ] || fail "the repaired font set must get its marker"
 
     # An archive without TTF files is rejected without creating the destination.
     mkdir -p "$TEST_DIR/nerdfont-empty-build"
@@ -460,6 +496,31 @@ test_install_go() {
     [ -x "$status" ] || fail "the previous Go must stay where the message says: $status"
     assert_msg "Could not put the previous Go back; it is in $prefix/.optimize."
     rm -rf "$prefix"/.optimize.*
+
+    # The exit cleanup itself cannot restore the old Go: it must keep the backup directory
+    # instead of deleting it with the rest of the temp directory.
+    cleanup_prefix="$TEST_DIR/usr-local-cleanup"
+    mkdir -p "$cleanup_prefix"
+    cleanup_result="$(
+        # shellcheck disable=SC2329 # Invoked by common_remove_temp_dirs.
+        mv() {
+            [ "${2:-}" != "$cleanup_prefix/go" ] || return 1
+            command mv "$@"
+        }
+        COMMON_TEMP_DIRS=()
+        work=""
+        common_temp_dir work "$TEST_DIR" || exit 1
+        mkdir -p "$work/go.previous"
+        printf 'backup\n' > "$work/go.previous/OLD"
+        COMMON_GO_SWAP_PREFIX="$cleanup_prefix/go"
+        COMMON_GO_SWAP_BACKUP="$work/go.previous"
+        common_remove_temp_dirs
+        [ -f "$work/go.previous/OLD" ] || exit 1
+        printf '%s\n' "$work"
+    )" || fail "the exit cleanup must keep an un-restorable Go backup"
+    [ -f "$cleanup_result/go.previous/OLD" ] || fail "the previous Go backup must survive a failed cleanup restore"
+    assert_msg "Could not restore the previous Go"
+    rm -rf "$cleanup_result"
 
     chmod 755 "$TEST_DIR/tmpdir"
     if [ -n "$had_tmpdir" ]; then

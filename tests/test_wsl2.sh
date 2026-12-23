@@ -423,10 +423,36 @@ test_apt_config_backup_and_go_marker() {
         write_apt_config_with_backup "$file" renderer || die "second config write failed"
         [ "$(find "$T/apt" -name "50unattended-upgrades.backup.*" | wc -l)" = 1 ] || die "identical config must not create another backup"
     '
-    grep -Fq 'if ! grep -q "golang" "$bashrc_path"; then' "$ROOT_DIR/optimize_wsl2.sh" ||         fail "WSL Go block must check the real golang marker"
-    grep -Fq '# Go environment (golang' "$ROOT_DIR/optimize_wsl2.sh" ||         fail "WSL Go block must contain the golang marker"
-}
+    run_case '
+        home="$T/home"
+        printf "# legacy Go block\n# Go environment (install-go-latest)\nexport PATH=/usr/local/go/bin:\$PATH\n" > "$home/.bashrc"
+        add_go_to_bashrc root "$home" || die "legacy Go block check failed"
+        [ "$(grep -c "Go environment" "$home/.bashrc")" = 1 ] || die "legacy Go block must not duplicate: $(cat "$home/.bashrc")"
+        printf "# base\n" > "$home/.bashrc"
+        add_go_to_bashrc root "$home" || die "Go append failed"
+        add_go_to_bashrc root "$home" || die "second Go append failed"
+        [ "$(grep -c "Go environment (golang" "$home/.bashrc")" = 1 ] || die "Go block must be appended once"
+        add_cuda_to_bashrc root "$home" || die "CUDA append failed"
+        add_cuda_to_bashrc root "$home" || die "second CUDA append failed"
+        [ "$(grep -c "# CUDA Toolkit environment" "$home/.bashrc")" = 1 ] || die "CUDA block must be appended once"
 
+        printf "outside-bashrc\n" > "$T/outside-bashrc"
+        rm -f "$home/.bashrc"
+        ln -s "$T/outside-bashrc" "$home/.bashrc"
+        if add_go_to_bashrc root "$home" >/dev/null 2>&1; then
+            die "Go append must reject a symlinked .bashrc"
+        fi
+        [ "$(cat "$T/outside-bashrc")" = outside-bashrc ] || die "symlinked .bashrc target must stay unchanged"
+        rm -f "$home/.bashrc"
+        mkdir -p "$T/realhome"
+        printf "real-bashrc\n" > "$T/realhome/.bashrc"
+        ln -s "$T/realhome" "$T/linkhome"
+        if add_cuda_to_bashrc root "$T/linkhome" >/dev/null 2>&1; then
+            die "CUDA append must reject a symlinked home path"
+        fi
+        [ "$(cat "$T/realhome/.bashrc")" = real-bashrc ] || die "symlinked home content must stay unchanged"
+    '
+}
 main() {
     test_legacy_branches_removed
     test_profile_file_is_posix_and_readable

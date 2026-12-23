@@ -320,12 +320,17 @@ test_forbidden_patterns_hygiene() {
             fail "$script has a curl call without --max-time"
         fi
     done
-    # ARCH-5: the shell configs of the vps, mini and wsl2 profiles come from lib/common.sh only.
+    # ARCH-5/SEC-11: the shell configs of the vps, mini and wsl2 profiles come from
+    # lib/common.sh only, and their extra blocks go through the symlink-safe atomic helper.
     for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
-        # (Go and fnm still append their own blocks to .bashrc with cat >>.)
         if grep -nE '(cat > |tee )"[^"]*(\.bashrc|config\.fish)"' "$ROOT_DIR/$script"; then
             fail "$script must write .bashrc and config.fish through common_setup_bashrc / common_setup_fish"
         fi
+        if grep -nE '(cat|printf|echo)[^#]*>>[^#]*\.bashrc' "$ROOT_DIR/$script" | grep -vE '^[0-9]+:[[:space:]]*#'; then
+            fail "$script must append .bashrc blocks through common_append_user_block"
+        fi
+        grep -Fq 'common_append_user_block' "$ROOT_DIR/$script" || \
+            fail "$script must use common_append_user_block for .bashrc blocks"
     done
     if grep -RE 'eval echo "~' "$ROOT_DIR"/*.sh "$ROOT_DIR"/lib/*.sh; then
         fail 'scripts must not use eval echo "~" for home expansion; use common_user_home'
@@ -484,6 +489,15 @@ test_fnm_install_checks_status_and_chown() {
             run_status install_fnm_for_user root
             [ "$RC" -eq 0 ] || { printf "FAIL: %s: successful fnm install returned %s: %s\n" "$SCRIPT_NAME" "$RC" "$(cat "$T/out")" >&2; exit 1; }
             grep -Fq "fnm installed successfully" "$T/out" || { printf "FAIL: %s: successful fnm install was not logged: %s\n" "$SCRIPT_NAME" "$(cat "$T/out")" >&2; exit 1; }
+
+            # A symlinked home path is refused before any download or installation.
+            rm -rf "$T/home"
+            mkdir -p "$T/realhome"
+            ln -s "$T/realhome" "$T/home"
+            run_status install_fnm_for_user root
+            [ "$RC" -ne 0 ] || { printf "FAIL: %s: symlinked home must fail fnm install\n" "$SCRIPT_NAME" >&2; exit 1; }
+            grep -Fq "Refusing to install fnm through a symlinked home path" "$T/out" || { printf "FAIL: %s: symlinked home was not reported: %s\n" "$SCRIPT_NAME" "$(cat "$T/out")" >&2; exit 1; }
+            [ ! -e "$T/realhome/.local/share/fnm" ] || { printf "FAIL: %s: symlinked home must not get fnm\n" "$SCRIPT_NAME" >&2; exit 1; }
         '
     done
 }

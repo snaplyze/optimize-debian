@@ -608,7 +608,12 @@ test_swap_size_without_bc_and_security_without_base_utils() {
         ln -s "$(command -v awk)" "$T/bin/awk"
         [ "$(PATH="$T/bin" calculate_swap_size_gb $((16 * 1024 * 1024)))" = 4 ] || die "16 GiB RAM must get 4 GiB swap without bc"
         [ "$(PATH="$T/bin" calculate_swap_size_gb $((12 * 1024 * 1024)))" = 4 ] || die "12 GiB RAM must get 4 GiB swap"
+        [ "$(PATH="$T/bin" calculate_swap_size_gb $((6 * 1024 * 1024)))" = 3 ] || die "6 GiB RAM must get 3 GiB swap"
+        [ "$(PATH="$T/bin" calculate_swap_size_gb $((5 * 1024 * 1024)))" = 3 ] || die "5 GiB RAM must get 3 GiB swap"
         [ "$(PATH="$T/bin" calculate_swap_size_gb $((4 * 1024 * 1024)))" = 2 ] || die "4 GiB RAM must get 2 GiB swap"
+        [ "$(PATH="$T/bin" calculate_swap_size_gb $((2 * 1024 * 1024)))" = 2 ] || die "2 GiB RAM must get 2 GiB swap"
+        [ "$(PATH="$T/bin" calculate_swap_size_gb $((1536 * 1024)))" = 2 ] || die "1.5 GiB RAM must get 2 GiB swap"
+        [ "$(PATH="$T/bin" calculate_swap_size_gb $((1024 * 1024)))" = 2 ] || die "1 GiB RAM must get 2 GiB swap"
     '
     grep -Fq 'common_safe_install ufw fail2ban python3-systemd' "$ROOT_DIR/optimize_mini_pc.sh" || \
         fail "Mini PC security must install its packages independently of base utils"

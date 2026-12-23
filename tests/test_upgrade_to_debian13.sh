@@ -821,6 +821,61 @@ test_handle_held_packages_saves_and_restores_holds() {
     assert_out_has "Hold-пакеты восстановлены" "hold save and restore"
 }
 
+test_held_packages_restored_when_upgrade_fails() {
+    new_tmp
+    local rc=0
+    OUT="$(run_case "$TMP" '
+        AUTO_YES=true
+        mkdir -p "$BKP_DIR"
+        calls="$TEST_TMP/apt-mark.calls"
+        : > "$calls"
+        apt-mark() {
+            case "$1" in
+                showhold) printf "nginx\nopenssh-server\n" ;;
+                unhold|hold) printf "%s %s\n" "$1" "$2" >> "$calls" ;;
+                *) return 1 ;;
+            esac
+        }
+        exec 3>&1 4>&2
+        trap cleanup_logging EXIT
+        UPGRADE_PHASE=packages
+        handle_held_packages
+        grep -qx "unhold nginx" "$calls" || exit 1
+        grep -qx "unhold openssh-server" "$calls" || exit 1
+        false
+    ')" || rc=$?
+    [[ $rc -ne 0 ]] || fail "held failure: ожидался ненулевой код"$'\n'"$OUT"
+    assert_out_has "Hold-пакеты восстановлены" "held failure"
+    grep -qx "hold nginx" "$TMP/apt-mark.calls" || fail "held failure: nginx hold not restored"
+    grep -qx "hold openssh-server" "$TMP/apt-mark.calls" || fail "held failure: openssh-server hold not restored"
+
+    new_tmp
+    expect_die "$TMP" '
+        AUTO_YES=true
+        mkdir -p "$BKP_DIR"
+        calls="$TEST_TMP/apt-mark.calls"
+        : > "$calls"
+        apt-mark() {
+            case "$1" in
+                showhold) printf "nginx\nopenssh-server\n" ;;
+                unhold)
+                    printf "unhold %s\n" "$2" >> "$calls"
+                    [[ "$2" != openssh-server ]]
+                    ;;
+                hold) printf "hold %s\n" "$2" >> "$calls" ;;
+                *) return 1 ;;
+            esac
+        }
+        exec 3>&1 4>&2
+        trap cleanup_logging EXIT
+        UPGRADE_PHASE=sources
+        handle_held_packages
+    ' "held unhold failure" "Не удалось снять hold"
+    assert_out_has "Hold-пакеты восстановлены" "held unhold failure"
+    grep -qx "hold nginx" "$TMP/apt-mark.calls" || fail "held unhold failure: nginx hold not restored"
+    grep -qx "hold openssh-server" "$TMP/apt-mark.calls" || fail "held unhold failure: openssh-server hold not restored"
+}
+
 test_handle_held_packages_declined_does_not_unhold() {
     new_tmp
     expect_pass "$TMP" '
@@ -1674,6 +1729,7 @@ main() {
     test_validate_firewall_state_dies_when_active_firewall_not_active
     test_validate_firewall_state_dies_when_nft_config_invalid
     test_handle_held_packages_saves_and_restores_holds
+    test_held_packages_restored_when_upgrade_fails
     test_handle_held_packages_declined_does_not_unhold
     test_environment_does_not_override_apt_paths
     test_backup_stops_before_changes_when_required_copy_fails

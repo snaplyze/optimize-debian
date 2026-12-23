@@ -153,6 +153,64 @@ test_authorized_keys_symlinks() {
     rm -rf "$dir"
 }
 
+test_append_user_block() {
+    local dir home target
+    dir="$(mktemp -d)"
+    # shellcheck disable=SC2329 # Invoked by common_append_user_block.
+    chown() { return 0; }
+    home="$dir/home"
+    mkdir -p "$home"
+    target="$home/.bashrc"
+    printf 'existing-line' > "$target"
+
+    common_append_user_block root "$home" ".bashrc" "MY_MARKER" <<'BLOCK' || fail "append block failed"
+# custom block
+export FOO=bar MY_MARKER
+BLOCK
+    grep -Fxq existing-line "$target" || fail "old content must stay"
+    grep -Fxq "# custom block" "$target" || fail "new block missing"
+    [ "$(grep -c MY_MARKER "$target")" = 1 ] || fail "marker block duplicate"
+    common_append_user_block root "$home" ".bashrc" "MY_MARKER" <<'BLOCK' || fail "second append must succeed"
+# custom block
+export FOO=bar MY_MARKER
+BLOCK
+    [ "$(grep -c MY_MARKER "$target")" = 1 ] || fail "second append must not duplicate block"
+
+    # Legacy regex marker prevents a duplicate of an old block.
+    printf '# Go environment (install-go-latest)\n' > "$target"
+    common_append_user_block root "$home" ".bashrc" 'golang|install-go-latest' <<'BLOCK' || fail "legacy marker check failed"
+# Go environment (golang, install-go-latest)
+BLOCK
+    [ "$(grep -c 'Go environment' "$target")" = 1 ] || fail "legacy block must not be duplicated"
+
+    # Symlinked target is rejected, target outside home stays intact.
+    printf 'outside-content\n' > "$dir/outside"
+    rm -f "$target"
+    ln -s "$dir/outside" "$target"
+    if common_append_user_block root "$home" ".bashrc" "MY_MARKER" <<'BLOCK' >/dev/null 2>&1
+# custom block
+BLOCK
+    then
+        fail "symlinked target must be rejected"
+    fi
+    [ "$(cat "$dir/outside")" = outside-content ] || fail "symlinked target must stay unchanged"
+    [ -L "$target" ] || fail "rejected symlink must not be replaced"
+
+    # Symlinked home path is rejected.
+    mkdir -p "$dir/realhome"
+    printf 'real\n' > "$dir/realhome/.bashrc"
+    ln -s "$dir/realhome" "$dir/linkhome"
+    if common_append_user_block root "$dir/linkhome" ".bashrc" "MY_MARKER" <<'BLOCK' >/dev/null 2>&1
+# custom block
+BLOCK
+    then
+        fail "symlinked home path must be rejected"
+    fi
+    [ "$(cat "$dir/realhome/.bashrc")" = real ] || fail "symlinked home content must stay unchanged"
+    unset -f chown
+    rm -rf "$dir"
+}
+
 test_packages_installed() {
     # shellcheck disable=SC2329 # Invoked by common_packages_installed.
     dpkg-query() {
@@ -250,6 +308,7 @@ main() {
     test_ssh_key_validation
     test_admin_account_validation
     test_authorized_keys_symlinks
+    test_append_user_block
     test_packages_installed
     test_user_home
     test_safe_write_sudoers
