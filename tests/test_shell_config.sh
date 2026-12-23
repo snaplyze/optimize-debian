@@ -37,6 +37,8 @@ test_profiles_render() {
         bash -n <<<"$bashrc" || fail "$profile: the Bash config must parse"
         if command -v fish >/dev/null 2>&1; then
             fish -n <<<"$fish" || fail "$profile: the Fish config must parse"
+        elif [ -n "${CI:-}" ]; then
+            fail "$profile: fish is required in CI"
         fi
 
         # Shared parts: Starship in both shells, fnm hooks, and Fish for interactive Bash.
@@ -45,8 +47,12 @@ test_profiles_render() {
         grep -qF "direnv hook fish | source" <<<"$fish" || fail "$profile: Fish must load direnv when available"
         grep -qF "abbr -a -- ll 'eza -la --icons --git'" <<<"$fish" || fail "$profile: Fish must have the Noctalia eza abbreviation"
         has_line "$fish" "    fnm env --use-on-cd --shell fish | source" || fail "$profile: Fish must load fnm"
+        has_line "$fish" '    set -gx FNM_PATH "$HOME/.local/share/fnm"' || fail "$profile: Fish must set FNM_PATH"
+        has_line "$fish" '    fish_add_path -g "$FNM_PATH"' || fail "$profile: Fish must add FNM_PATH"
         has_line "$fish" 'alias ports="ss -tulpn"' || fail "$profile: Fish ports alias must use ss"
         has_line "$bashrc" "    exec fish" || fail "$profile: interactive Bash must switch to Fish"
+        has_line "$bashrc" 'if [ -z "${XDG_RUNTIME_DIR:-}" ]; then' || fail "$profile: Bash must keep a set XDG_RUNTIME_DIR"
+        has_line "$bashrc" '    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true' || fail "$profile: Bash fnm runtime must be mode 700"
         [ "$(grep -c 'exec fish' <<<"$bashrc")" = 1 ] || fail "$profile: Bash must switch to Fish once"
         has_line "$bashrc" '    eval "$(starship init bash)"' || fail "$profile: Bash must start Starship"
         has_line "$bashrc" "alias ports='ss -tulpn'" || fail "$profile: Bash ports alias must use ss (net-tools is not installed everywhere)"
@@ -67,7 +73,7 @@ test_profiles_render() {
     if grep -q 'explorer.exe' <<<"$(common_render_bashrc vps)$(common_render_fish_config mini)"; then
         fail "vps and mini must not have the WSL2 helpers"
     fi
-    head -n 1 <<<"$(common_render_bashrc mini)" | grep -qxF "# Mini PC Optimized Bash Configuration" || fail "mini: Bash header changed"
+    grep -qxF "# Mini PC Optimized Bash Configuration" <<<"$(head -n 1 <<<"$(common_render_bashrc mini)")" || fail "mini: Bash header changed"
 
     if common_render_fish_config other >/dev/null 2>&1 || common_render_bashrc other >/dev/null 2>&1; then
         fail "an unknown profile must fail"
@@ -206,6 +212,44 @@ test_setup_writes_once() {
     [ "$(cat "$home/.bashrc")" = "# another distribution .bashrc" ] || fail "without a copy the .bashrc must stay as it is"
 }
 
+test_symlinked_home_paths_are_rejected() {
+    local user home outside
+    user="$(id -un)"
+    home="$TEST_DIR/symlink-home"
+    outside="$TEST_DIR/outside-config"
+    mkdir -p "$home" "$outside"
+    ln -s "$outside" "$home/.config"
+    if common_setup_fish "$user" "$home" vps >/dev/null 2>&1; then
+        fail "a symlinked .config must be rejected"
+    fi
+    [ -z "$(ls -A "$outside")" ] || fail "nothing may be written through a symlinked .config: $(ls -A "$outside")"
+    rm -f "$home/.config"
+    mkdir -p "$home/.config" "$outside/kitty"
+    ln -s "$outside/kitty" "$home/.config/kitty"
+    if common_setup_fish "$user" "$home" vps >/dev/null 2>&1; then
+        fail "a symlinked .config/kitty must be rejected"
+    fi
+    [ -z "$(ls -A "$outside/kitty")" ] || fail "nothing may be written through a symlinked kitty dir"
+
+    # .bashrc: a symlink is replaced, not followed.
+    rm -rf "$home/.config"
+    mkdir -p "$home"
+    printf 'outside-bashrc\n' > "$TEST_DIR/outside-bashrc"
+    ln -s "$TEST_DIR/outside-bashrc" "$home/.bashrc"
+    common_setup_bashrc "$user" "$home" vps || fail "a symlinked .bashrc must be replaced atomically"
+    [ ! -L "$home/.bashrc" ] || fail ".bashrc must replace the symlink"
+    [ "$(cat "$home/.bashrc")" = "$(common_render_bashrc vps)" ] || fail ".bashrc must hold the vps config"
+    [ "$(cat "$TEST_DIR/outside-bashrc")" = outside-bashrc ] || fail ".bashrc symlink target must stay unchanged"
+    # A symlinked home path itself is rejected before writing .bashrc.
+    rm -rf "$home" "$TEST_DIR/home-link" "$TEST_DIR/outside-home"
+    mkdir -p "$TEST_DIR/outside-home"
+    ln -s "$TEST_DIR/outside-home" "$TEST_DIR/home-link"
+    if common_setup_bashrc "$user" "$TEST_DIR/home-link" vps >/dev/null 2>&1; then
+        fail "a symlinked home path must be rejected"
+    fi
+    [ -z "$(ls -A "$TEST_DIR/outside-home")" ] || fail "nothing may be written through a symlinked home"
+}
+
 # Prints the number of the first uncommented line that ends with the call $2 (fixed text).
 first_call_line() {
     awk -v call="$2" '
@@ -233,6 +277,7 @@ main() {
     test_profiles_render
     test_terminal_profile_render
     test_setup_writes_once
+    test_symlinked_home_paths_are_rejected
     test_bash_step_follows_fish_step
     printf 'tests/test_shell_config.sh: OK\n'
 }

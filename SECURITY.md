@@ -46,7 +46,7 @@
 
 ## Меры защиты в коде
 
-- Сторонние загрузки закреплены: файл скачивается по фиксированной версии и сверяется с SHA-256 до запуска (`common_fetch_pinned`, пины в `common_pinned_download`). Исключение — Node.js LTS: его ставит `fnm` с nodejs.org по HTTPS без пина версии и суммы в репозитории. ShellCheck для CI закреплен в `.github/shellcheck.txt`, действия GitHub — по SHA коммита.
+- Сторонние загрузки закреплены: файл скачивается по фиксированной версии и сверяется с SHA-256 до запуска (`common_fetch_pinned`, пины в `common_pinned_download`). Исключение — Node.js LTS: его ставит `fnm` с nodejs.org по HTTPS без пина версии и суммы в репозитории. ShellCheck и actionlint для CI закреплены в `.github/shellcheck.txt` и `.github/actionlint.txt`, действия GitHub — по SHA коммита.
 - Усиление SSH идет через drop-in `/etc/ssh/sshd_config.d/00-*.conf`; перед перезапуском конфигурация проверяется `sshd -t`, а итоговые значения — `sshd -T` (`common_sshd_effective_mismatches`). При расхождении drop-in откатывается, sshd не перезапускается.
 - Файлы `/etc/sudoers.d/*` записываются только после проверки `visudo -cf` на временном файле (`common_safe_write_sudoers`); при ошибке прежний файл остается без изменений.
 - `--help` у всех скриптов работает без root и ничего не меняет; шаги `optimize_*.sh` идут из функции, вызванной последней строкой, поэтому оборванная загрузка ничего не исполняет.

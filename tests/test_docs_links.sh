@@ -317,22 +317,48 @@ check_links() {
     done
 }
 
-# The files of the tree under root, relative to it, one per line. In a git work tree these are
-# the files git tracks or does not ignore (a local .idea/ or an ignored draft must not fail the
-# test; a deleted but still tracked file is skipped); without .git (a `git archive`) every file.
-list_repository_files() {
-    local root="$1" file
+# External links are not fetched (tests stay offline); every one in the repository must be
+# listed in tests/external-links.txt. Patterns use shell glob syntax and are matched exactly.
+load_external_allowlist() {
+    local file="${1:-$ROOT_DIR/tests/external-links.txt}" line
 
-    if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        while IFS= read -r -d '' file; do
-            if [ -f "$root/$file" ]; then
-                printf '%s\n' "$file"
-            fi
-        done < <(git -C "$root" ls-files -z --cached --others --exclude-standard)
-    else
-        (cd "$root" && find . -path './.git' -prune -o -type f -printf '%P\n')
-    fi | sort
+    EXTERNAL_ALLOWLIST=()
+    [ -f "$file" ] || {
+        ERRORS+=("allowlist: tests/external-links.txt is missing")
+        return 0
+    }
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ""|"#"*) continue ;; esac
+        EXTERNAL_ALLOWLIST+=("$line")
+    done < "$file"
 }
+
+check_external_allowlist() {
+    local root="$1" entry file number target pattern matched where
+
+    for entry in "${LINKS[@]}"; do
+        IFS=$'\t' read -r file number target <<< "$entry"
+        [ -n "$target" ] || continue
+        case "${target,,}" in
+            http://*|https://*|mailto:*) ;;
+            *) continue ;;
+        esac
+        matched=0
+        for pattern in "${EXTERNAL_ALLOWLIST[@]}"; do
+            # shellcheck disable=SC2053 # Shell glob patterns are intentional in the allowlist.
+            if [[ $target == $pattern ]]; then
+                matched=1
+                break
+            fi
+        done
+        if [ "$matched" -ne 1 ]; then
+            where="${file#"$root"/}:$number"
+            ERRORS+=("$where: внешняя ссылка не в tests/external-links.txt: $target")
+        fi
+    done
+}
+
+source "$ROOT_DIR/tests/lib/repository_files.sh"
 
 # Scans every Markdown file under root (except .git) and prints the errors, one per line.
 check_tree() {
@@ -419,15 +445,40 @@ EOF
 }
 
 test_repository_links() {
-    local errors
+    local errors file
 
     errors="$(check_tree "$ROOT_DIR")"
     [ -z "$errors" ] || fail "broken links in the documentation:"$'\n'"$errors"
+
+    # Check the external-link allowlist over the same tree in this shell.
+    reset_state
+    while IFS= read -r file; do
+        [[ $file == *.md ]] || continue
+        scan_file "$ROOT_DIR/$file"
+    done < <(list_repository_files "$ROOT_DIR")
+    load_external_allowlist
+    check_external_allowlist "$ROOT_DIR"
+    [ "${#ERRORS[@]}" -eq 0 ] || fail "external links outside the allowlist:"$'\n'"$(printf '%s\n' "${ERRORS[@]}")"
+}
+
+test_external_allowlist_checker() {
+    EXTERNAL_ALLOWLIST=("https://example.com/allowed/*")
+    reset_state
+    LINKS=("README.md"$'\t'"1"$'\t'"https://example.com/allowed/page")
+    ERRORS=()
+    check_external_allowlist "/repo"
+    [ "${#ERRORS[@]}" -eq 0 ] || fail "an allowlisted external link must pass"
+    LINKS+=("README.md"$'\t'"2"$'\t'"https://evil.example/page")
+    check_external_allowlist "/repo"
+    [ "${#ERRORS[@]}" -eq 1 ] || fail "an external link outside the allowlist must be reported"
+    grep -Fq "README.md:2" <<<"${ERRORS[0]}" || fail "external error must name file and line: ${ERRORS[0]}"
+    grep -Fq "https://evil.example/page" <<<"${ERRORS[0]}" || fail "external error must name the URL: ${ERRORS[0]}"
 }
 
 main() {
     require_utf8_locale
     test_checker_on_fixtures
+    test_external_allowlist_checker
     test_repository_links
     printf 'tests/test_docs_links.sh: OK\n'
 }

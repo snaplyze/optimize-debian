@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
 
 : "${GUM:=/usr/local/bin/gum}"
-: "${TUI_GUM_VERSION:=0.17.0}"
+: "${TUI_GUM_VERSION:=2.0.2}"
 : "${TUI_AUTO_INSTALL_GUM:=true}"
 
 tui_gum_path() {
-    if [ -n "${TUI_GUM_BIN:-}" ] && [ -x "$TUI_GUM_BIN" ]; then
+    local path
+
+    if [ -n "${TUI_GUM_BIN:-}" ] && [ -f "$TUI_GUM_BIN" ] && [ -x "$TUI_GUM_BIN" ]; then
         printf '%s\n' "$TUI_GUM_BIN"
         return 0
     fi
 
-    if [ -n "${GUM:-}" ] && [ -x "$GUM" ]; then
+    if [ -n "${GUM:-}" ] && [ -f "$GUM" ] && [ -x "$GUM" ]; then
         printf '%s\n' "$GUM"
         return 0
     fi
 
-    command -v gum 2>/dev/null || return 1
+    path="$(command -v gum 2>/dev/null || true)"
+    if [ -n "$path" ] && [ -f "$path" ] && [ -x "$path" ]; then
+        printf '%s\n' "$path"
+        return 0
+    fi
+    return 1
 }
 
 tui_gum_asset_arch() {
@@ -31,9 +38,9 @@ tui_gum_asset_arch() {
 # the repository from the release's checksums.txt; another version has no pin and is not installed.
 tui_gum_sha256() {
     case "${TUI_GUM_VERSION}:${1:-}" in
-        0.17.0:x86_64) printf '%s\n' 69ee169bd6387331928864e94d47ed01ef649fbfe875baed1bbf27b5377a6fdb ;;
-        0.17.0:arm64) printf '%s\n' b0b9ed95cbf7c8b7073f17b9591811f5c001e33c7cfd066ca83ce8a07c576f9c ;;
-        0.17.0:armv7) printf '%s\n' 25711c2fbc6887cde79ed586972834121a04955968808dd688c688381ac50ab2 ;;
+        2.0.2:x86_64) printf '%s\n' d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2 ;;
+        2.0.2:arm64) printf '%s\n' 8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5 ;;
+        2.0.2:armv7) printf '%s\n' a7ee9b68052e401c47335982fec7fc1d246868abfe6b542654432ee2df7a8141 ;;
         *) return 1 ;;
     esac
 }
@@ -53,12 +60,12 @@ tui_install_gum() {
     mkdir -p "$gum_dir" 2>/dev/null || return 1
     [ -w "$gum_dir" ] || return 1
 
-    # A directory of common_temp_dir (lib/common.sh) is also removed when the script is
-    # interrupted; lib/tui.sh alone falls back to mktemp.
+    # The staging directory lives next to GUM (same filesystem), so mv -T replaces the binary
+    # atomically. A directory of common_temp_dir is also removed on EXIT/SIGTERM.
     if declare -F common_temp_dir >/dev/null; then
-        common_temp_dir tmp_dir || return 1
+        common_temp_dir tmp_dir "$gum_dir" || return 1
     else
-        tmp_dir="$(mktemp -d)" || return 1
+        tmp_dir="$(mktemp -d "$gum_dir/.gum.XXXXXX")" || return 1
     fi
     dl_url="https://github.com/charmbracelet/gum/releases/download/v${TUI_GUM_VERSION}/gum_${TUI_GUM_VERSION}_Linux_${arch}.tar.gz"
 
@@ -78,14 +85,10 @@ tui_install_gum() {
         return 1
     fi
     gum_path="$(find "$tmp_dir" -type f -executable -name "gum" -print -quit)"
-    if [ -z "$gum_path" ] || ! mv "$gum_path" "$GUM"; then
+    if [ -z "$gum_path" ] || ! chmod 755 "$gum_path" || ! mv -fT "$gum_path" "$GUM"; then
         rm -rf "$tmp_dir"
         return 1
     fi
-    chmod +x "$GUM" || {
-        rm -rf "$tmp_dir"
-        return 1
-    }
 
     TUI_GUM_BIN="$GUM"
     rm -rf "$tmp_dir"
@@ -154,16 +157,6 @@ tui_detect_backend() {
     printf '%s\n' "plain"
 }
 
-tui_has_visual_backend() {
-    local backend
-    backend="$(tui_detect_backend)" || return 1
-    case "$backend" in
-        gum) tui_gum_path >/dev/null 2>&1 ;;
-        dialog|whiptail) command -v "$backend" >/dev/null 2>&1 ;;
-        *) return 1 ;;
-    esac
-}
-
 tui_gum() {
     local gum_bin
     gum_bin="$(tui_gum_path)" || return 1
@@ -192,7 +185,10 @@ tui_prompt_yn() {
         return $?
     fi
     if $default_yes; then prompt_suffix="[Y/n]"; else prompt_suffix="[y/N]"; fi
-    read -r -p "${TUI_PROMPT_PREFIX:-}${prompt} ${prompt_suffix}: " answer || answer=""
+    if ! read -r -p "${TUI_PROMPT_PREFIX:-}${prompt} ${prompt_suffix}: " answer; then
+        printf '\nInput closed; aborting.\n' >&2
+        return 1
+    fi
     case "$answer" in
         [yY]|[yY][eE][sS]) return 0 ;;
         [nN]|[nN][oO]) return 1 ;;

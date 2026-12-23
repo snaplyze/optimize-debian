@@ -4,7 +4,7 @@
 # are real. The embedded copies in optimize_*.sh are compared with lib/ by
 # tests/test_embedded_copies.sh, so these tests cover the copies too.
 # Some tests narrow PATH inside a command substitution on purpose (SC2030, SC2031).
-# shellcheck disable=SC1091,SC2034,SC2030,SC2031,SC2329
+# shellcheck disable=SC1091,SC2016,SC2034,SC2030,SC2031,SC2329
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -71,7 +71,7 @@ EOF
 EOF
     chmod +x "$MOCK_BIN/curl" "$MOCK_BIN/dpkg"
     # A search path with the tools the helpers need and nothing else (no starship).
-    for tool in awk bash cat chmod gzip install mkdir mktemp mv rm sha256sum tar unzip; do
+    for tool in awk bash cat chmod dirname gzip head install mkdir mktemp mv rm sha256sum sort tar unzip; do
         ln -s "$(command -v "$tool")" "$SYS_BIN/$tool"
     done
 }
@@ -204,34 +204,32 @@ test_fetch_verified() {
 }
 
 test_pins() {
-    local tool arch pin url sum
+    local tool arch pin url sum expected
 
-    for tool in starship fnm go; do
-        for arch in amd64 arm64; do
-            pin="$(common_pinned_download "$tool" "$arch")" || fail "$tool must be pinned for $arch"
-            read -r url sum <<<"$pin"
-            [[ "$url" == https://* ]] || fail "$tool $arch must be an HTTPS URL: $url"
-            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "$tool $arch must have a SHA-256: $sum"
-        done
-    done
-    for tool in cuda-keyring-debian12 cuda-keyring-debian13; do
-        common_pinned_download "$tool" amd64 >/dev/null || fail "$tool must be pinned for amd64"
-    done
-    for arch in amd64 arm64; do
-        pin="$(common_pinned_download nerd-font-jetbrains-mono "$arch")" || fail "the Nerd Font must be pinned for $arch"
+    check_pin() {
+        local name="$1" arch_name="$2" expected_url="$3" expected_sum="$4"
+        pin="$(common_pinned_download "$name" "$arch_name")" || fail "$name must be pinned for $arch_name"
         read -r url sum <<<"$pin"
-        [[ "$url" == https://* ]] || fail "the Nerd Font URL must be HTTPS: $url"
-        [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "the Nerd Font must have a SHA-256: $sum"
+        [ "$url" = "$expected_url" ] || fail "$name $arch_name URL changed: $url (expected $expected_url)"
+        [ "$sum" = "$expected_sum" ] || fail "$name $arch_name SHA-256 changed: $sum (expected $expected_sum)"
+    }
+
+    check_pin starship amd64         https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-unknown-linux-gnu.tar.gz         8bff47a7f67f38cd540eb2de91e7a9664b23653de6721484e248e86aa948a0b0
+    check_pin starship arm64         https://github.com/starship/starship/releases/download/v1.28.1/starship-aarch64-unknown-linux-musl.tar.gz         d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4
+    check_pin fnm amd64         https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip         7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224
+    check_pin fnm arm64         https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip         4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599
+    check_pin go amd64         https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz         174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+    check_pin go arm64         https://dl.google.com/go/go1.27.5.linux-arm64.tar.gz         6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+    for arch in amd64 arm64; do
+        check_pin nerd-font-jetbrains-mono "$arch"             https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.tar.xz             04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf
     done
+    check_pin cuda-keyring-debian12 amd64         https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64/cuda-keyring_1.1-1_all.deb         e7f219eab6fe4819cdb5c15b98233dc3420302d9c00883219cd3d896857cf48d
+    check_pin cuda-keyring-debian13 amd64         https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/cuda-keyring_1.1-1_all.deb         d0d4ef986a44400f9db33c600ef33a985175e7cc63d805a10e1839c7a1e78f5f
     if common_pinned_download starship armhf >/dev/null; then
         fail "an unpinned architecture must return 1"
     fi
-    for tool in docker nvidia-container-toolkit; do
-        pin="$(common_apt_key_pin "$tool")" || fail "the $tool key must be pinned"
-        read -r url sum <<<"$pin"
-        [[ "$url" == https://* ]] || fail "the $tool key must come over HTTPS: $url"
-        [[ "$sum" =~ ^[0-9A-F]{40}$ ]] || fail "the $tool key must have a full fingerprint: $sum"
-    done
+    [ "$(common_apt_key_pin docker)" = "https://download.docker.com/linux/debian/gpg 9DC858229FC7DD38854AE2D88D81803C0EBFCD88" ] ||         fail "the docker key pin changed"
+    [ "$(common_apt_key_pin nvidia-container-toolkit)" = "https://nvidia.github.io/libnvidia-container/gpgkey C95B321B61E88C1809C4F759DDCAE044F796ECB0" ] ||         fail "the nvidia-container-toolkit key pin changed"
 }
 
 test_fetch_pinned_binary() {
@@ -288,21 +286,30 @@ test_install_starship() {
     [ "$status" = 0 ] || fail "the pinned starship must install, got $status"
     [ -x "$COMMON_STARSHIP_BIN" ] || fail "starship must be installed into COMMON_STARSHIP_BIN"
 
-    # The Debian package is preferred: no download.
+    # An existing older starship is replaced by the pinned release.
     rm -f "$COMMON_STARSHIP_BIN"
-    : > "$CURL_LOG"
+    printf '#!/bin/sh\n[ "$1" = --version ] && echo "starship 1.22.1" || echo starship\n' > "$MOCK_BIN/starship"
+    chmod +x "$MOCK_BIN/starship"
     status="$(
         PATH="$MOCK_BIN:$SYS_BIN"
-        # shellcheck disable=SC2329 # Invoked by common_install_starship.
-        common_package_available() { [ "$1" = starship ]; }
-        # shellcheck disable=SC2329 # Invoked by common_install_starship.
-        common_safe_install() { printf '#!/bin/sh\n' > "$MOCK_BIN/starship"; chmod +x "$MOCK_BIN/starship"; }
+        with_pin https://example.test/starship.tar.gz "$(sha "$SERVE/starship.tar.gz")" run_status common_install_starship
+    )"
+    [ "$status" = 0 ] || fail "an older starship must be updated to the pinned release, got $status"
+    [ -x "$COMMON_STARSHIP_BIN" ] || fail "the pinned starship must replace the older one"
+
+    # An existing starship at the pinned version is kept without a download.
+    rm -f "$COMMON_STARSHIP_BIN"
+    : > "$CURL_LOG"
+    printf '#!/bin/sh\n[ "$1" = --version ] && echo "starship 1.28.1" || echo starship\n' > "$MOCK_BIN/starship"
+    chmod +x "$MOCK_BIN/starship"
+    status="$(
+        PATH="$MOCK_BIN:$SYS_BIN"
         run_status common_install_starship
     )"
     rm -f "$MOCK_BIN/starship"
-    [ "$status" = 0 ] || fail "the Debian package must be enough, got $status"
-    [ ! -s "$CURL_LOG" ] || fail "the Debian package must not download the release: $(cat "$CURL_LOG")"
-    [ ! -e "$COMMON_STARSHIP_BIN" ] || fail "the release binary must not be installed next to the package"
+    [ "$status" = 0 ] || fail "a current starship must be kept, got $status"
+    [ ! -s "$CURL_LOG" ] || fail "a current starship must not download the release: $(cat "$CURL_LOG")"
+    [ ! -e "$COMMON_STARSHIP_BIN" ] || fail "no release binary is needed for a current starship"
 
     # A substituted release is not installed.
     status="$(
@@ -336,19 +343,73 @@ test_install_nerd_font() {
     [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] || fail "the Nerd Font TTF must be installed"
     [ "$(stat -c %a "$dest/JetBrainsMonoNerdFontMono-Regular.ttf")" = 644 ] || fail "the Nerd Font must be mode 644"
 
+    # fc-list may see an older or partial family (for example from another package): it must
+    # not replace the pinned install or bypass its completion marker.
     (
         fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
-        common_fetch_pinned() { return 1; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$archive" "$2"; }
         COMMON_NERD_FONT_DIR="$skipped" common_install_nerd_font
-    ) || fail "an installed Nerd Font must skip the download"
-    [ ! -e "$skipped" ] || fail "an installed Nerd Font must not create the target directory"
+    ) || fail "fc-list must not replace the pinned Nerd Font install"
+    [ -f "$skipped/JetBrainsMonoNerdFontMono-Regular.ttf" ] || fail "the pinned font must be installed when fc-list reports the family"
+    [ -f "$skipped/.optimize-debian-nerd-font-3.5.1" ] || fail "the pinned font install must write its marker"
 
-    # With fc-list absent, the installed file in the destination is the fallback.
+    # With fc-list absent, a complete destination (with the completion marker) is idempotent.
     (
         fc-list() { return 1; }
         common_fetch_pinned() { return 99; }
         COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
-    ) || fail "the font in the destination must make installation idempotent without fc-list"
+    ) || fail "the complete font in the destination must make installation idempotent without fc-list"
+
+    # A partial destination (for example only Regular.ttf without the completion marker) is
+    # repaired rather than trusted; a failed download must fail instead of reporting success.
+    rm -f "$dest/.optimize-debian-nerd-font-3.5.1"
+    if (
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
+        common_fetch_pinned() { return 99; }
+        COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
+    ) >/dev/null 2>&1; then
+        fail "a partial Nerd Font install must not be treated as complete even when fc-list sees it"
+    fi
+    (
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$archive" "$2"; }
+        COMMON_NERD_FONT_DIR="$dest" common_install_nerd_font
+    ) || fail "a partial Nerd Font install must be repaired"
+    [ -f "$dest/.optimize-debian-nerd-font-3.5.1" ] || fail "the completed Nerd Font must get a completion marker"
+
+    # A failure while replacing part of the set leaves no marker and no temp file; a later run
+    # repairs the set and writes the marker only after every TTF is in place.
+    two_build="$TEST_DIR/nerdfont-two-build"
+    two_archive="$TEST_DIR/JetBrainsMono-two.tar.xz"
+    failed_dest="$TEST_DIR/nerdfont-failed-dest"
+    mkdir -p "$two_build" "$failed_dest"
+    printf 'new regular\n' > "$two_build/JetBrainsMonoNerdFontMono-Regular.ttf"
+    printf 'new bold\n' > "$two_build/JetBrainsMonoNerdFontMono-Bold.ttf"
+    tar -cJf "$two_archive" -C "$two_build" JetBrainsMonoNerdFontMono-Regular.ttf JetBrainsMonoNerdFontMono-Bold.ttf
+    printf 'old regular\n' > "$failed_dest/JetBrainsMonoNerdFontMono-Regular.ttf"
+    status="$(
+        fc-list() { printf 'JetBrainsMono Nerd Font Mono\n'; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$two_archive" "$2"; }
+        mv() {
+            [ "${3:-}" != "$failed_dest/JetBrainsMonoNerdFontMono-Bold.ttf" ] || return 1
+            command mv "$@"
+        }
+        COMMON_NERD_FONT_DIR="$failed_dest" run_status common_install_nerd_font
+    )"
+    [ "$status" = 1 ] || fail "a failed font replacement must fail, got $status"
+    [ ! -e "$failed_dest/.optimize-debian-nerd-font-3.5.1" ] || fail "a failed font replacement must not write the marker"
+    [ -z "$(find "$failed_dest" -maxdepth 1 -name '.*' -print -quit)" ] || fail "a failed font replacement must not leave temp files"
+    (
+        fc-list() { return 1; }
+        fc-cache() { :; }
+        common_fetch_pinned() { cp "$two_archive" "$2"; }
+        COMMON_NERD_FONT_DIR="$failed_dest" common_install_nerd_font
+    ) || fail "a failed font replacement must be repairable"
+    [ -f "$failed_dest/JetBrainsMonoNerdFontMono-Bold.ttf" ] || fail "the repair must install every TTF"
+    [ -f "$failed_dest/.optimize-debian-nerd-font-3.5.1" ] || fail "the repaired font set must get its marker"
 
     # An archive without TTF files is rejected without creating the destination.
     mkdir -p "$TEST_DIR/nerdfont-empty-build"
@@ -436,6 +497,31 @@ test_install_go() {
     assert_msg "Could not put the previous Go back; it is in $prefix/.optimize."
     rm -rf "$prefix"/.optimize.*
 
+    # The exit cleanup itself cannot restore the old Go: it must keep the backup directory
+    # instead of deleting it with the rest of the temp directory.
+    cleanup_prefix="$TEST_DIR/usr-local-cleanup"
+    mkdir -p "$cleanup_prefix"
+    cleanup_result="$(
+        # shellcheck disable=SC2329 # Invoked by common_remove_temp_dirs.
+        mv() {
+            [ "${2:-}" != "$cleanup_prefix/go" ] || return 1
+            command mv "$@"
+        }
+        COMMON_TEMP_DIRS=()
+        work=""
+        common_temp_dir work "$TEST_DIR" || exit 1
+        mkdir -p "$work/go.previous"
+        printf 'backup\n' > "$work/go.previous/OLD"
+        COMMON_GO_SWAP_PREFIX="$cleanup_prefix/go"
+        COMMON_GO_SWAP_BACKUP="$work/go.previous"
+        common_remove_temp_dirs
+        [ -f "$work/go.previous/OLD" ] || exit 1
+        printf '%s\n' "$work"
+    )" || fail "the exit cleanup must keep an un-restorable Go backup"
+    [ -f "$cleanup_result/go.previous/OLD" ] || fail "the previous Go backup must survive a failed cleanup restore"
+    assert_msg "Could not restore the previous Go"
+    rm -rf "$cleanup_result"
+
     chmod 755 "$TEST_DIR/tmpdir"
     if [ -n "$had_tmpdir" ]; then
         export TMPDIR="$old_tmpdir"
@@ -487,6 +573,7 @@ test_install_apt_key() {
     local fpr other status
 
     if ! command -v gpg >/dev/null 2>&1; then
+        [ -z "${CI:-}" ] || fail "gpg is required in CI"
         printf 'SKIP: APT key cases: gpg is not installed\n'
         return 0
     fi
@@ -516,7 +603,7 @@ test_install_apt_key() {
     run_key https://example.test/pinned.asc "$fpr" common_install_apt_key test "$TEST_DIR/test.gpg" || fail "the pinned key must be accepted"
     [ "$(head -c 5 "$TEST_DIR/test.gpg")" != "-----" ] || fail "a .gpg keyring must hold the binary key"
     [ "$(stat -c %a "$TEST_DIR/test.gpg")" = 644 ] || fail "the keyring must be readable by apt"
-    gpg --show-keys --with-colons "$TEST_DIR/test.gpg" 2>/dev/null | grep -q "^fpr:::::::::$fpr:" || fail "the keyring must hold the pinned key"
+    grep -q "^fpr:::::::::$fpr:" <<<"$(gpg --show-keys --with-colons "$TEST_DIR/test.gpg" 2>/dev/null || true)" || fail "the keyring must hold the pinned key"
 
     run_key https://example.test/pinned.asc "$fpr" common_install_apt_key test "$TEST_DIR/test.asc" || fail "the pinned key must be accepted as .asc"
     cmp -s "$SERVE/pinned.asc" "$TEST_DIR/test.asc" || fail "a .asc keyring must hold the armored key as downloaded"
