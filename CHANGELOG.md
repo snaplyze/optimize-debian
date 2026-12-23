@@ -18,6 +18,7 @@
 - `SECURITY.md`: отмечено исключение Node.js LTS (ставится fnm с nodejs.org без пина) и уточнены закрепленные загрузки.
 - Документация: исправлены устаревшие версии и команды, обновлены шаги, таблицы файлов и отката, убраны устаревшие упоминания прежнего бренда; в руководстве универсального хоста отмечено, что выпуск `v2026.10.21.1` еще не содержит `optimize_vps_universal.sh`.
 - `optimize_vps_universal.sh`: удалена устаревшая переменная `nft_tmp`; исправлены условия conntrack при `--forward-ipv6` в документации.
+- Документация: записан аудит кодовой базы 2026-12-23 (карта, матрица, находки и очередь) и исправлены подтвержденные неточности README, руководств, ARCHITECTURE, CONTRIBUTING и шаблона issue (Starship на Debian 13, setlocale-regex, бэкапы, `declare -f`, WSL2 APT, требования к сети).
 
 ### Удалено
 - Профиль `amnezia` из `optimize_vps_universal.sh` (порт 443/tcp и 8443/udp при необходимости открываются через `--allow` и `--forward`); удалены `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md` и `tests/test_amnezia_host_profile.sh`.

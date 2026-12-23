@@ -23,7 +23,7 @@ body:
     attributes:
       label: Версия
       description: "`main` с датой загрузки или тег выпуска `vГГГГ.ММ.ДД`, плюс версия скрипта из `bash <скрипт> --help` (строка `Version:` или `Версия:`)."
-      placeholder: "main, загружен 2026-10-21; Version: 3.0.0"
+      placeholder: "main, загружен 2026-12-23; Version: 3.1.0"
     validations:
       required: true
   - type: dropdown
