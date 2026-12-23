@@ -51,7 +51,7 @@
 - Права root: обычный пользователь через `sudo` или root. `--help` и `--version` работают без root и ничего не меняют.
 - Целевой пользователь (оператор): `--user <name>` или `SUDO_USER` при запуске через `sudo`; `root` целевым пользователем быть не может. От root без `sudo` нужен явный `--user`.
 - У целевого пользователя должен быть рабочий ключ SSH: `authorized_keys` с ключом (`ssh-*`, `ecdsa-*`, `sk-*`) или флаги `--ssh-public-key`/`--ssh-public-key-file`. Без ключа скрипт останавливается до закалки SSH. Для нового пользователя нужен `--create-user` и источник ключей.
-- systemd. Без systemd смена `--ssh-port` отклоняется до изменений; остальные шаги применяются, но перезапуск служб и включение `nftables.service` остаются ручными.
+- systemd. Без systemd смена `--ssh-port` отклоняется на шаге SSH (предыдущие шаги к этому моменту уже применены); остальные шаги при прежнем порте применяются, но перезапуск служб и включение `nftables.service` остаются ручными.
 - `nft` из пакета `nftables`: скрипт проверяет конфигурацию `nft -c -f` до записи `/etc/nftables.conf` и применяет ее `nft -f`.
 - Свободное место на файловой системе `/` для автоматического swap: около 1,25 GiB при RAM до 1 GiB и 2,25 GiB при RAM 1–2 GiB (размер swap + 10% или 256 MiB, минимум 512 MiB). Если места меньше, авто-режим пропускает создание с предупреждением, явный `--swap-size-gb` завершается ошибкой.
 - Интернет к `deb.debian.org` и для `--docker` к `download.docker.com`.
@@ -226,7 +226,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
     Постоянно задаются: `net.core.default_qdisc = <qdisc>`, `net.ipv4.tcp_congestion_control = bbr`, `optmem_max = 2097152`, `tcp_rmem`/`tcp_wmem = 4096 <default> <max>`, `udp_rmem_min = udp_wmem_min = 16384`, `tcp_fastopen = 3`, `tcp_slow_start_after_idle = 0`, `tcp_tw_reuse = 1`, `tcp_fin_timeout = 15`, `tcp_mtu_probing = 1`, `tcp_syncookies = 1`, `rp_filter = 2` для `all` и `default`, `accept_source_route = 0`, `accept_redirects = 0`, `send_redirects = 0`, `vm.swappiness = 10`. Байтовых значений в `udp_mem` нет; `vm.overcommit_memory`, `kernel.pid_max` и `vm.min_free_kbytes` не задаются. `ip_forward = 1` появляется при IPv4 forwarding (профиль с forwarding или `--forward`); timeouts conntrack (`udp_timeout = 60`, `udp_timeout_stream = 120`, `tcp_timeout_established = 1800`) — при любом forwarding, включая `--forward-ipv6`; `net.ipv6.conf.all.forwarding = 1` — только с `--forward-ipv6`. GRO/GSO/TSO и очереди NIC скрипт не отключает и не перенастраивает.
 13. **Fail2Ban.** `/etc/fail2ban/jail.local`: `[DEFAULT]` `bantime = 3600`, `findtime = 600`, `maxretry = 5`, `backend = systemd`; `[sshd]` `enabled = true`, `port = <ssh-port>`, `maxretry = 3`, `bantime = 7200`. Если файл уже совпадает, он не перезаписывается; отличающийся сохраняется в `jail.local.backup.<дата_время>`. Служба включается и перезапускается.
 14. **Лимит journald** (только `--journald-limit`). `/etc/systemd/journald.conf.d/00-journal-size.conf` с `SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`; перезапуск `systemd-journald`.
-15. **Закалка SSH.** Пишется `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf`: `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`, `ChallengeResponseAuthentication no`, `X11Forwarding no`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxAuthTries 3`, `AllowUsers <пользователь>`, `Port <ssh-port>`. Прежний drop-in этого пути сохраняется во временный файл; прежние drop-in наших старых версий (только если они распознаны по заголовку или содержимому) временно сохраняются и удаляются. Затем `sshd -t`, сверка действующих значений через `sshd -T` (`common_sshd_effective_mismatches`) и перезапуск `ssh.service` (запасной `sshd.service`). При ошибке `sshd -t` или расхождении `sshd -T` прежние drop-in возвращаются, SSH не перезапускается; при ошибке перезапуска прежние drop-in возвращаются и SSH перезапускается со старой конфигурацией. Без systemd смена порта отклоняется до изменений, а при том же порте drop-in пишется с предупреждением перезапустить SSH вручную.
+15. **Закалка SSH.** Пишется `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf`: `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`, `ChallengeResponseAuthentication no`, `X11Forwarding no`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxAuthTries 3`, `AllowUsers <пользователь>`, `Port <ssh-port>`. Прежний drop-in этого пути сохраняется во временный файл; прежние drop-in наших старых версий (только если они распознаны по заголовку или содержимому) временно сохраняются и удаляются. Затем `sshd -t`, сверка действующих значений через `sshd -T` (`common_sshd_effective_mismatches`) и перезапуск `ssh.service` (запасной `sshd.service`). При ошибке `sshd -t` или расхождении `sshd -T` прежние drop-in возвращаются, SSH не перезапускается; при ошибке перезапуска прежние drop-in возвращаются и SSH перезапускается со старой конфигурацией. Без systemd смена порта отклоняется на этом шаге (после предыдущих шагов), а при том же порте drop-in пишется с предупреждением перезапустить SSH вручную.
 16. **nftables.** См. [Firewall nftables и профили](#firewall-nftables-и-профили).
 17. **Сводка.** Выводит выбранные профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, таблицу nftables; напоминает перелогиниться для Docker и перезагрузиться после `--kernel-backports`.
 
@@ -255,7 +255,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 | `/etc/locale.gen` | строки `en_US.UTF-8 UTF-8`, `ru_RU.UTF-8 UTF-8` | удалить лишние строки и выполнить `locale-gen` |
 | `/etc/sysctl.d/99-vps-universal.conf` | адаптивный sysctl (см. таблицу выше) | `rm`, затем `sysctl --system`; значения в ядре держатся до перезагрузки или `sysctl -w` |
 | `/etc/modules-load.d/99-vps-universal.conf` | `tcp_bbr`, `tun`, `wireguard`; с `--tproxy` еще `nft_tproxy` | `rm`; модули выгрузятся после перезагрузки/вручную |
-| `/etc/nftables.conf` | таблица `inet vps_universal`: input drop, выбранные порты, forward/NAT при forwarding | вернуть прежний файл из backup или удалить таблицу `nft delete table inet vps_universal`; `systemctl disable --now nftables` при необходимости |
+| `/etc/nftables.conf` | таблица `inet vps_universal`: input drop, выбранные порты, forward/NAT при forwarding | вернуть снимок файла до запуска или удалить таблицу `nft delete table inet vps_universal`; временная копия прежнего файла хранится только до успешного применения; `systemctl disable --now nftables` при необходимости |
 | `/etc/fail2ban/jail.local`, `jail.local.backup.*` | джейл `sshd` с `backend = systemd`; копия при отличии | вернуть `.backup.*` или удалить, `systemctl restart fail2ban` |
 | `/etc/apt/apt.conf.d/50unattended-upgrades`, `20auto-upgrades` | автообновления только безопасности, без автоперезагрузки | удалить файлы или `apt-get purge unattended-upgrades` |
 | `/etc/systemd/journald.conf.d/00-journal-size.conf` | лимиты journald (только `--journald-limit`) | удалить, `systemctl restart systemd-journald` |
@@ -349,11 +349,11 @@ sudo env LC_ALL=C LANG=C bash <<'EOF'
 set -euo pipefail
 touch /etc/locale.gen
 for name in en_US ru_RU; do
-    sed -i -E "/^[[:space:]#]*${name}\\.UTF-8[[:space:]]+UTF-8([[:space:]]|$)/d" /etc/locale.gen
+    sed -i -E "/^[[:space:]#]*${name}\.UTF-8[[:space:]]+UTF-8([[:space:]]|$)/d" /etc/locale.gen
     printf '%s.UTF-8 UTF-8\n' "$name" >> /etc/locale.gen
 done
 locale-gen --keep-existing
-locale -a | grep -Ei '^(en_US|ru_RU)\\.(utf8|utf-8)$'
+locale -a | grep -Ei '^(en_US|ru_RU)\.(utf8|utf-8)$'
 EOF
 ```
 
