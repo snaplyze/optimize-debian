@@ -148,7 +148,7 @@ test_ensure_installs_timesyncd_when_none_is_installed() {
     common_ensure_time_sync_service || fail "systemd-timesyncd must be installed and started"
     # The index is refreshed first: the time-sync step can run before any other refresh.
     [ "$(head -n 1 "$CALLS" | grep -c '^systemctl list-unit-files')" = 1 ] || fail "installed units are looked up first"
-    grep -n '' "$CALLS" | grep -q '^[0-9]*:apt_update time sync service lookup$' || fail "the index must be refreshed: $(cat "$CALLS")"
+    grep -q '^[0-9]*:apt_update time sync service lookup$' <<<"$(grep -n '' "$CALLS")" || fail "the index must be refreshed: $(cat "$CALLS")"
     [ "$(grep -n '^apt_update' "$CALLS" | cut -d: -f1)" -lt "$(grep -n '^install' "$CALLS" | cut -d: -f1)" ] || \
         fail "the index must be refreshed before the installation: $(cat "$CALLS")"
     assert_call "install systemd-timesyncd"

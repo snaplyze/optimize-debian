@@ -20,8 +20,8 @@ Closes #
 
 Полная проверка из корня репозитория, не от root:
 
-- [ ] `bash -c 'for f in *.sh lib/*.sh tests/*.sh; do bash -n "$f" || exit 1; done'`
-- [ ] `shellcheck -- *.sh lib/*.sh tests/*.sh`
+- [ ] `bash -c 'for f in *.sh lib/*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f" || exit 1; done'`
+- [ ] `shellcheck -- *.sh lib/*.sh tests/*.sh tests/lib/*.sh`
 - [ ] `bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'`
 - [ ] `git diff --check origin/main`
 - [ ] Ручная проверка измененного пути на одноразовой Debian 12/13 (для `upgrade-to-debian13.sh` — Debian 11/12)

@@ -13,7 +13,7 @@ export LANG=C
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="4.2.0"
+SCRIPT_VERSION="4.3.0"
 export DEBIAN_FRONTEND=noninteractive
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 SCRIPT_PATH="$(readlink -f "$SCRIPT_SOURCE" 2>/dev/null || printf '%s' "$SCRIPT_SOURCE")"
@@ -55,6 +55,36 @@ if ! declare -F common_generate_utf8_locales >/dev/null; then
                 return 1
             fi
         done
+    }
+
+    common_reject_symlink_path() {
+        local path="${1:-}" part prefix=""
+
+        [ -n "$path" ] || return 1
+        case "$path" in
+            /*) ;;
+            *) return 1 ;;
+        esac
+        local IFS='/'
+        for part in $path; do
+            [ -n "$part" ] || continue
+            prefix="$prefix/$part"
+            if [ -L "$prefix" ]; then
+                return 1
+            fi
+        done
+        return 0
+    }
+
+    common_packages_installed() {
+        local package status
+
+        [ $# -gt 0 ] || return 1
+        for package in "$@"; do
+            status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || return 1
+            [ "$status" = "install ok installed" ] || return 1
+        done
+        return 0
     }
 fi
 
@@ -138,8 +168,8 @@ EOF
 
     common_render_debian_unattended_upgrades_conf() {
         cat <<'EOF'
-Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 };
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
 Unattended-Upgrade::MinimalSteps "true";
@@ -298,12 +328,15 @@ if ! declare -F common_apt_get >/dev/null; then
     # version that the release provides.
     common_package_installed_from() {
         local release="${1:-}"
-        local package version
+        local package line status version
         shift || true
 
         [ -n "$release" ] && [ $# -gt 0 ] || return 1
         for package in "$@"; do
-            version="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" || return 1
+            line="$(dpkg-query -W -f='${Status}\t${Version}' "$package" 2>/dev/null)" || return 1
+            status="${line%%$'\t'*}"
+            version="${line#*$'\t'}"
+            [ "$status" = "install ok installed" ] || return 1
             [ -n "$version" ] || return 1
             LC_ALL=C apt-cache madison "$package" 2>/dev/null | \
                 awk -F'|' -v suite=" ${release}/" -v version="$version" \
@@ -506,6 +539,12 @@ if ! declare -F common_temp_dir >/dev/null; then
     common_remove_temp_dirs() {
         local dir
 
+        if [ -n "${COMMON_GO_SWAP_PREFIX:-}" ] && [ -n "${COMMON_GO_SWAP_BACKUP:-}" ] &&
+            [ -e "$COMMON_GO_SWAP_BACKUP" ] && [ ! -e "$COMMON_GO_SWAP_PREFIX" ]; then
+            mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null || true
+        fi
+        COMMON_GO_SWAP_PREFIX=""
+        COMMON_GO_SWAP_BACKUP=""
         for dir in ${COMMON_TEMP_DIRS[@]+"${COMMON_TEMP_DIRS[@]}"}; do
             [ ! -d "$dir" ] || rm -rf -- "$dir"
         done
@@ -541,8 +580,8 @@ if ! declare -F common_temp_dir >/dev/null; then
     # sums. Returns 1 when <tool> has no pin for the architecture.
     common_pinned_download() {
         case "${1:-}:${2:-}" in
-            starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136 ;;
-            starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;;
+            starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-unknown-linux-gnu.tar.gz 8bff47a7f67f38cd540eb2de91e7a9664b23653de6721484e248e86aa948a0b0 ;;
+            starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-aarch64-unknown-linux-musl.tar.gz d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4 ;;
             fnm:amd64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip 7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;;
             fnm:arm64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip 4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;;
             go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
@@ -577,7 +616,7 @@ if ! declare -F common_temp_dir >/dev/null; then
             error "Checksum mismatch for $url: expected $expected, got ${actual:-nothing}"
             return 1
         fi
-        if ! mv -f "$tmp_dir/download" "$dest"; then
+        if ! mv -fT "$tmp_dir/download" "$dest"; then
             rm -rf "$tmp_dir"
             error "Could not move the download of $url to $dest"
             return 1
@@ -623,17 +662,29 @@ if ! declare -F common_temp_dir >/dev/null; then
     # common_install_starship: the Debian package when the release has one (Debian 13), otherwise
     # the pinned release binary in /usr/local/bin. Returns 1 when starship could not be installed.
     common_install_starship() {
-        local tmp_dir status=0
+        local bin="${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"
+        local tmp_dir install_dir tmp_bin current status=0
 
-        command -v starship >/dev/null 2>&1 && return 0
-        if common_package_available starship && common_safe_install starship && command -v starship >/dev/null 2>&1; then
-            return 0
+        if command -v starship >/dev/null 2>&1; then
+            current="$(starship --version 2>/dev/null | awk 'NR == 1 { print $2 }')"
+            if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "1.28.1" | sort -V | head -n 1)" = "1.28.1" ]; then
+                return 0
+            fi
         fi
-
         common_temp_dir tmp_dir || return 1
-        if ! common_fetch_pinned_binary starship "$tmp_dir" ||
-            ! install -m 755 "$tmp_dir/starship" "${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"; then
-            status=1
+        if ! common_fetch_pinned_binary starship "$tmp_dir"; then
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+        install_dir="$(dirname "$bin")"
+        if ! install -d -m 0755 "$install_dir" ||
+            ! tmp_bin="$(mktemp "$install_dir/.starship.XXXXXX")" ||
+            ! install -m 755 "$tmp_dir/starship" "$tmp_bin" ||
+            ! mv -fT "$tmp_bin" "$bin"; then
+            [ -z "${tmp_bin:-}" ] || rm -f "$tmp_bin"
+            rm -rf "$tmp_dir"
+            error "Could not install the pinned Starship release"
+            return 1
         fi
         rm -rf "$tmp_dir"
         return "$status"
@@ -658,9 +709,10 @@ if ! declare -F common_temp_dir >/dev/null; then
     # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
     common_install_nerd_font() {
         local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
-        local tmp_dir font font_list status=0
+        local tmp_dir font font_list status=0 marker
 
-        if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ]; then
+        marker="$dest/.optimize-debian-nerd-font-3.5.1"
+        if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] && [ -f "$marker" ]; then
             return 0
         fi
         font_list="$(fc-list 2>/dev/null || true)"
@@ -693,7 +745,7 @@ if ! declare -F common_temp_dir >/dev/null; then
             fi
         done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
         rm -rf "$tmp_dir"
-        if [ "$status" -ne 0 ]; then
+        if [ "$status" -ne 0 ] || ! printf '%s\n' '3.5.1' > "$marker"; then
             error "Could not install the JetBrainsMono Nerd Font into $dest"
             return 1
         fi
@@ -743,12 +795,26 @@ if ! declare -F common_temp_dir >/dev/null; then
             *.asc) cp "$tmp_dir/key" "$tmp_dir/keyring" || status=1 ;;
             *) GNUPGHOME="$tmp_dir/gnupg" gpg --batch --yes --dearmor -o "$tmp_dir/keyring" "$tmp_dir/key" || status=1 ;;
         esac
-        if [ "$status" -ne 0 ] || ! install -m 644 "$tmp_dir/keyring" "$keyring"; then
-            rm -rf "$tmp_dir"
+        local keyring_dir keyring_tmp=""
+        keyring_dir="$(dirname "$keyring")"
+        if [ "$status" -eq 0 ] && ! install -d -m 0755 "$keyring_dir"; then
+            status=1
+        fi
+        if [ "$status" -eq 0 ] && ! keyring_tmp="$(mktemp "$keyring_dir/.$(basename "$keyring").XXXXXX")"; then
+            status=1
+        fi
+        if [ "$status" -eq 0 ] && ! install -m 644 "$tmp_dir/keyring" "$keyring_tmp"; then
+            status=1
+        fi
+        if [ "$status" -eq 0 ] && ! mv -fT "$keyring_tmp" "$keyring"; then
+            status=1
+        fi
+        [ -z "$keyring_tmp" ] || rm -f "$keyring_tmp"
+        rm -rf "$tmp_dir"
+        if [ "$status" -ne 0 ]; then
             error "Could not write the APT key $keyring"
             return 1
         fi
-        rm -rf "$tmp_dir"
     }
 
     # common_install_go [prefix]: the pinned Go release in <prefix>/go (/usr/local/go). It is
@@ -765,10 +831,16 @@ if ! declare -F common_temp_dir >/dev/null; then
             error "Could not download and unpack the pinned Go release"
             return 1
         fi
-        if [ -e "$prefix/go" ] && ! mv "$prefix/go" "$work_dir/go.previous"; then
-            rm -rf "$work_dir"
-            error "Could not move the installed Go in $prefix/go aside"
-            return 1
+        if [ -e "$prefix/go" ]; then
+            COMMON_GO_SWAP_PREFIX="$prefix/go"
+            COMMON_GO_SWAP_BACKUP="$work_dir/go.previous"
+            if ! mv "$prefix/go" "$work_dir/go.previous"; then
+                COMMON_GO_SWAP_PREFIX=""
+                COMMON_GO_SWAP_BACKUP=""
+                rm -rf "$work_dir"
+                error "Could not move the installed Go in $prefix/go aside"
+                return 1
+            fi
         fi
         if ! mv "$work_dir/go" "$prefix/go"; then
             if [ -e "$work_dir/go.previous" ] && ! mv "$work_dir/go.previous" "$prefix/go"; then
@@ -776,10 +848,14 @@ if ! declare -F common_temp_dir >/dev/null; then
                 error "Could not put the previous Go back; it is in $work_dir/go.previous"
                 return 1
             fi
+            COMMON_GO_SWAP_PREFIX=""
+            COMMON_GO_SWAP_BACKUP=""
             rm -rf "$work_dir"
             error "Could not install Go into $prefix/go"
             return 1
         fi
+        COMMON_GO_SWAP_PREFIX=""
+        COMMON_GO_SWAP_BACKUP=""
         rm -rf "$work_dir"
     }
 fi
@@ -1322,14 +1398,12 @@ FISH_EOF
 
 # Fast Node Manager (fnm) hook
 FISH_EOF
-        if [ "$profile" = wsl2 ]; then
-            cat <<'FISH_EOF'
+        cat <<'FISH_EOF'
 if test -d "$HOME/.local/share/fnm"
     set -gx FNM_PATH "$HOME/.local/share/fnm"
     fish_add_path -g "$FNM_PATH"
 end
 FISH_EOF
-        fi
         cat <<'FISH_EOF'
 if command -v fnm >/dev/null 2>&1
     fnm env --use-on-cd --shell fish | source
@@ -1732,8 +1806,11 @@ extract() {
 
 export FNM_PATH="$HOME/.local/share/fnm"
 export PATH="$FNM_PATH:$PATH"
-export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
-mkdir -p "$XDG_RUNTIME_DIR"
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
 if command -v fnm >/dev/null 2>&1; then
     eval "$(fnm env --use-on-cd --shell bash)"
 fi
@@ -1790,6 +1867,10 @@ BASHRC
         local user="${1:-}" dir="${2:-}"
 
         [ -n "$user" ] && [ -n "$dir" ] || return 1
+        if ! common_reject_symlink_path "$dir"; then
+            warn "Refusing to use a directory path with a symlink: $dir"
+            return 1
+        fi
         if [ ! -d "$dir" ]; then
             install -d -m 0755 "$dir" || return 1
             if [ "$user" != root ]; then
@@ -1901,16 +1982,43 @@ BASHRC
     common_setup_bashrc() {
         local user="${1:-}" home="${2:-}" profile="${3:-}"
         local bashrc="${2:-}/.bashrc"
-        local config backup
+        local config backup tmp
 
         if [ -z "$home" ] || [ ! -d "$home" ]; then
             warn "Home directory ${home:-(none)} of $user is missing; its Bash configuration is skipped"
             return 1
         fi
+        if ! common_reject_symlink_path "$home"; then
+            warn "Refusing to write .bashrc for $user through a symlinked home path: $home"
+            return 1
+        fi
         config="$(common_render_bashrc "$profile")" || return 1
-        if [ -f "$bashrc" ] && ! head -n 1 "$bashrc" | grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$'; then
+        tmp="$(mktemp "$home/.bashrc.XXXXXX")" || return 1
+        if ! printf '%s\n' "$config" > "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        if [ -f "$bashrc" ] && [ ! -L "$bashrc" ]; then
+            chmod --reference="$bashrc" "$tmp" 2>/dev/null || true
+        else
+            chmod 0644 "$tmp" 2>/dev/null || true
+        fi
+        if [ "$user" != root ]; then
+            chown "$user:" "$tmp" 2>/dev/null || true
+        fi
+        if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && cmp -s "$tmp" "$bashrc"; then
+            rm -f "$tmp"
+            return 0
+        fi
+        if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && ! grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$' <<<"$(head -n 1 "$bashrc")"; then
             # Without a copy the user's own .bashrc is not replaced.
-            if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || ! cat "$bashrc" > "$backup"; then
+            if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")"; then
+                rm -f "$tmp"
+                warn "Could not back up the existing .bashrc of $user; it is left as it is"
+                return 1
+            fi
+            if ! cat "$bashrc" > "$backup"; then
+                rm -f "$backup" "$tmp"
                 warn "Could not back up the existing .bashrc of $user; it is left as it is"
                 return 1
             fi
@@ -1918,28 +2026,37 @@ BASHRC
             chmod --reference="$bashrc" "$backup" 2>/dev/null || true
             log "Backed up existing .bashrc for $user to $backup"
         fi
-        printf '%s\n' "$config" > "$bashrc" || return 1
-        if [ "$user" != root ]; then
-            chown "$user:" "$bashrc" 2>/dev/null || true
+        if ! mv -fT "$tmp" "$bashrc"; then
+            rm -f "$tmp"
+            return 1
         fi
     }
 fi
 
 if ! declare -F tui_detect_backend >/dev/null; then
     : "${GUM:=/usr/local/bin/gum}"
-    : "${TUI_GUM_VERSION:=0.17.0}"
+    : "${TUI_GUM_VERSION:=2.0.2}"
     : "${TUI_AUTO_INSTALL_GUM:=true}"
 
     tui_gum_path() {
-        if [ -n "${TUI_GUM_BIN:-}" ] && [ -x "$TUI_GUM_BIN" ]; then
+        local path
+
+        if [ -n "${TUI_GUM_BIN:-}" ] && [ -f "$TUI_GUM_BIN" ] && [ -x "$TUI_GUM_BIN" ]; then
             printf '%s\n' "$TUI_GUM_BIN"
             return 0
         fi
-        if [ -n "${GUM:-}" ] && [ -x "$GUM" ]; then
+
+        if [ -n "${GUM:-}" ] && [ -f "$GUM" ] && [ -x "$GUM" ]; then
             printf '%s\n' "$GUM"
             return 0
         fi
-        command -v gum 2>/dev/null || return 1
+
+        path="$(command -v gum 2>/dev/null || true)"
+        if [ -n "$path" ] && [ -f "$path" ] && [ -x "$path" ]; then
+            printf '%s\n' "$path"
+            return 0
+        fi
+        return 1
     }
 
     tui_gum_asset_arch() {
@@ -1955,9 +2072,9 @@ if ! declare -F tui_detect_backend >/dev/null; then
     # the repository from the release's checksums.txt; another version has no pin and is not installed.
     tui_gum_sha256() {
         case "${TUI_GUM_VERSION}:${1:-}" in
-            0.17.0:x86_64) printf '%s\n' 69ee169bd6387331928864e94d47ed01ef649fbfe875baed1bbf27b5377a6fdb ;;
-            0.17.0:arm64) printf '%s\n' b0b9ed95cbf7c8b7073f17b9591811f5c001e33c7cfd066ca83ce8a07c576f9c ;;
-            0.17.0:armv7) printf '%s\n' 25711c2fbc6887cde79ed586972834121a04955968808dd688c688381ac50ab2 ;;
+            2.0.2:x86_64) printf '%s\n' d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2 ;;
+            2.0.2:arm64) printf '%s\n' 8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5 ;;
+            2.0.2:armv7) printf '%s\n' a7ee9b68052e401c47335982fec7fc1d246868abfe6b542654432ee2df7a8141 ;;
             *) return 1 ;;
         esac
     }
@@ -1977,12 +2094,12 @@ if ! declare -F tui_detect_backend >/dev/null; then
         mkdir -p "$gum_dir" 2>/dev/null || return 1
         [ -w "$gum_dir" ] || return 1
 
-        # A directory of common_temp_dir (lib/common.sh) is also removed when the script is
-        # interrupted; lib/tui.sh alone falls back to mktemp.
+        # The staging directory lives next to GUM (same filesystem), so mv -T replaces the binary
+        # atomically. A directory of common_temp_dir is also removed on EXIT/SIGTERM.
         if declare -F common_temp_dir >/dev/null; then
-            common_temp_dir tmp_dir || return 1
+            common_temp_dir tmp_dir "$gum_dir" || return 1
         else
-            tmp_dir="$(mktemp -d)" || return 1
+            tmp_dir="$(mktemp -d "$gum_dir/.gum.XXXXXX")" || return 1
         fi
         dl_url="https://github.com/charmbracelet/gum/releases/download/v${TUI_GUM_VERSION}/gum_${TUI_GUM_VERSION}_Linux_${arch}.tar.gz"
 
@@ -2002,14 +2119,10 @@ if ! declare -F tui_detect_backend >/dev/null; then
             return 1
         fi
         gum_path="$(find "$tmp_dir" -type f -executable -name "gum" -print -quit)"
-        if [ -z "$gum_path" ] || ! mv "$gum_path" "$GUM"; then
+        if [ -z "$gum_path" ] || ! chmod 755 "$gum_path" || ! mv -fT "$gum_path" "$GUM"; then
             rm -rf "$tmp_dir"
             return 1
         fi
-        chmod +x "$GUM" || {
-            rm -rf "$tmp_dir"
-            return 1
-        }
 
         TUI_GUM_BIN="$GUM"
         rm -rf "$tmp_dir"
@@ -2061,16 +2174,6 @@ if ! declare -F tui_detect_backend >/dev/null; then
         printf '%s\n' "plain"
     }
 
-    tui_has_visual_backend() {
-        local backend
-        backend="$(tui_detect_backend)" || return 1
-        case "$backend" in
-            gum) tui_gum_path >/dev/null 2>&1 ;;
-            dialog|whiptail) command -v "$backend" >/dev/null 2>&1 ;;
-            *) return 1 ;;
-        esac
-    }
-
     tui_gum() {
         local gum_bin
         gum_bin="$(tui_gum_path)" || return 1
@@ -2099,7 +2202,10 @@ if ! declare -F tui_detect_backend >/dev/null; then
             return $?
         fi
         if $default_yes; then prompt_suffix="[Y/n]"; else prompt_suffix="[y/N]"; fi
-        read -r -p "${TUI_PROMPT_PREFIX:-}${prompt} ${prompt_suffix}: " answer || answer=""
+        if ! read -r -p "${TUI_PROMPT_PREFIX:-}${prompt} ${prompt_suffix}: " answer; then
+            printf '\nInput closed; aborting.\n' >&2
+            return 1
+        fi
         case "$answer" in
             [yY]|[yY][eE][sS]) return 0 ;;
             [nN]|[nN][oO]) return 1 ;;
@@ -2415,9 +2521,9 @@ restore_linux_home_path_ownership() {
 wsl_apt_update_check() {
     local apt_output="$1"
 
-    if printf '%s\n' "$apt_output" | grep -Eqi '(^W: Failed to fetch|An error occurred during the signature verification|OpenPGP signature verification failed|EXPKEYSIG|NO_PUBKEY|not live until)'; then
+    if grep -Eqi '(^W: Failed to fetch|An error occurred during the signature verification|OpenPGP signature verification failed|EXPKEYSIG|NO_PUBKEY|not live until)' <<<"$apt_output"; then
         warn "APT package index refresh completed with repository verification errors"
-        if printf '%s\n' "$apt_output" | grep -Eqi 'not live until'; then
+        if grep -Eqi 'not live until' <<<"$apt_output"; then
             warn "WSL clock appears out of sync. Run 'wsl --shutdown' in Windows, reopen WSL, verify the current time, then rerun the script."
         fi
         return 1
@@ -2504,6 +2610,7 @@ render_wsl_conf() {
 
 # The paths are variables so that tests can point them at a temporary tree.
 WSL_CONF_FILE="/etc/wsl.conf"
+DOCKER_DAEMON_JSON="/etc/docker/daemon.json"
 SSH_AGENT_PROFILE_FILE="/etc/profile.d/wsl2-ssh-agent.sh"
 
 # Copies WSL_CONF_FILE with the time in the name: a second run on the same day keeps the copy
@@ -2517,6 +2624,221 @@ backup_wsl_conf() {
         log "Backed up ${WSL_CONF_FILE} to ${backup}"
     else
         warn "Could not back up ${WSL_CONF_FILE} to ${backup}"
+    fi
+}
+
+# Writes the managed template to WSL_CONF_FILE while preserving existing custom values:
+# [boot] systemd is forced to true; an explicitly passed default_user overrides [user] default;
+# all other existing keys keep their values and unknown keys/sections are appended.
+write_wsl_conf_merged() {
+    local default_user="${1:-}" dir tmp_template tmp_merge
+    dir="$(dirname "$WSL_CONF_FILE")"
+    mkdir -p "$dir" || return 1
+    tmp_template="$(mktemp "$dir/.wsl.conf.template.XXXXXX")" || return 1
+    tmp_merge="$(mktemp "$dir/.wsl.conf.merge.XXXXXX")" || { rm -f "$tmp_template"; return 1; }
+    if ! render_wsl_conf "$default_user" > "$tmp_template"; then
+        rm -f "$tmp_template" "$tmp_merge"
+        return 1
+    fi
+    if [ ! -s "$WSL_CONF_FILE" ]; then
+        cp "$tmp_template" "$tmp_merge" || { rm -f "$tmp_template" "$tmp_merge"; return 1; }
+    elif ! awk -v new_default="$default_user" '
+        function key_of(line, x) {
+            if (line ~ /^[[:space:]]*[#;]/ || line !~ /=/) return ""
+            x = line
+            sub(/=.*/, "", x)
+            gsub(/^[ \t]+|[ \t]+$/, "", x)
+            return x
+        }
+        function section_of(line, x) {
+            if (line !~ /^[[:space:]]*\[[^]]+\][[:space:]]*$/) return ""
+            x = line
+            sub(/^[[:space:]]*\[/, "", x)
+            sub(/\][[:space:]]*$/, "", x)
+            return x
+        }
+        NR == FNR {
+            sec = section_of($0)
+            if (sec != "") {
+                current = sec
+                if (!(sec in tpl_seen)) { tpl_seen[sec] = 1; tpl_order[++tpl_count] = sec }
+                next
+            }
+            if (current == "") next
+            tpl_line[current, ++tpl_n[current]] = $0
+            k = key_of($0)
+            if (k != "") { tpl_key[current, k] = 1; tpl_key_line[current, k] = $0 }
+            next
+        }
+        {
+            sec = section_of($0)
+            if (sec != "") {
+                current = sec
+                if (!(sec in old_seen)) { old_seen[sec] = 1; old_order[++old_count] = sec }
+                next
+            }
+            if (current == "") next
+            old_line[current, ++old_n[current]] = $0
+            k = key_of($0)
+            if (k != "") { old_key[current, k] = 1; old_key_line[current, k] = $0 }
+        }
+        END {
+            for (si = 1; si <= tpl_count; si++) {
+                sec = tpl_order[si]
+                print "[" sec "]"
+                for (i = 1; i <= tpl_n[sec]; i++) {
+                    line = tpl_line[sec, i]
+                    k = key_of(line)
+                    if (k == "") { print line; continue }
+                    if (sec == "boot" && k == "systemd") { print line; continue }
+                    if (sec == "user" && k == "default" && new_default != "") { print line; continue }
+                    if ((sec, k) in old_key_line) print old_key_line[sec, k]
+                    else print line
+                }
+                for (i = 1; i <= old_n[sec]; i++) {
+                    line = old_line[sec, i]
+                    k = key_of(line)
+                    if (k != "" && !((sec, k) in tpl_key)) print line
+                }
+            }
+            for (si = 1; si <= old_count; si++) {
+                sec = old_order[si]
+                if (sec in tpl_seen) continue
+                print ""
+                print "[" sec "]"
+                for (i = 1; i <= old_n[sec]; i++) {
+                    line = old_line[sec, i]
+                    if (line != "") print line
+                }
+            }
+        }
+    ' "$tmp_template" "$WSL_CONF_FILE" > "$tmp_merge"; then
+        rm -f "$tmp_template" "$tmp_merge"
+        error "Could not merge ${WSL_CONF_FILE}"
+        return 1
+    fi
+    rm -f "$tmp_template"
+    if [ -f "$WSL_CONF_FILE" ] && [ ! -L "$WSL_CONF_FILE" ] && cmp -s "$tmp_merge" "$WSL_CONF_FILE"; then
+        rm -f "$tmp_merge"
+        return 0
+    fi
+    if [ -f "$WSL_CONF_FILE" ] && [ ! -L "$WSL_CONF_FILE" ]; then
+        chmod --reference="$WSL_CONF_FILE" "$tmp_merge" 2>/dev/null || chmod 0644 "$tmp_merge"
+    else
+        chmod 0644 "$tmp_merge"
+    fi
+    if ! mv -fT "$tmp_merge" "$WSL_CONF_FILE"; then
+        rm -f "$tmp_merge"
+        error "Could not write ${WSL_CONF_FILE}"
+        return 1
+    fi
+}
+
+# Writes /etc/docker/daemon.json atomically, preserving existing custom keys and backing up a
+# changed file with a timestamp. The managed keys are log-driver/log-opts and features.buildkit.
+write_docker_daemon_json() {
+    local file="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}" dir tmp backup
+    dir="$(dirname "$file")"
+    mkdir -p "$dir" || return 1
+    tmp="$(mktemp "$dir/.daemon.json.XXXXXX")" || return 1
+    if [ -s "$file" ]; then
+        if ! command -v python3 >/dev/null 2>&1; then
+            rm -f "$tmp"
+            error "python3 is required to merge the existing ${file}; it was not changed"
+            return 1
+        fi
+        if ! python3 - "$file" > "$tmp" <<'PY'
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+except Exception:
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+log_opts = data.get("log-opts")
+if not isinstance(log_opts, dict):
+    log_opts = {}
+log_opts["max-size"] = "10m"
+log_opts["max-file"] = "3"
+data["log-driver"] = "json-file"
+data["log-opts"] = log_opts
+features = data.get("features")
+if not isinstance(features, dict):
+    features = {}
+features["buildkit"] = True
+data["features"] = features
+json.dump(data, sys.stdout, indent=2)
+sys.stdout.write("\n")
+PY
+        then
+            rm -f "$tmp"
+            error "Could not merge ${file}"
+            return 1
+        fi
+    else
+        cat > "$tmp" <<'EOF'
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "features": {
+    "buildkit": true
+  }
+}
+EOF
+    fi
+    if [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+        backup="$(mktemp "$file.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || { rm -f "$tmp"; return 1; }
+        if ! cp -p "$file" "$backup"; then
+            rm -f "$tmp" "$backup"
+            error "Could not back up ${file}"
+            return 1
+        fi
+        log "Existing ${file} saved to ${backup}"
+    fi
+    chmod 0644 "$tmp" 2>/dev/null || true
+    if ! mv -fT "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+# Renders a config with <render-function> and writes it atomically; an existing changed file is
+# copied to <file>.backup.<timestamp>.<suffix> before replacement.
+write_apt_config_with_backup() {
+    local file="$1" renderer="$2" dir tmp backup
+    dir="$(dirname "$file")"
+    mkdir -p "$dir" || return 1
+    tmp="$(mktemp "$dir/.$(basename "$file").XXXXXX")" || return 1
+    if ! "$renderer" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+        backup="$(mktemp "$file.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || { rm -f "$tmp"; return 1; }
+        if ! cp -p "$file" "$backup"; then
+            rm -f "$tmp" "$backup"
+            error "Could not back up ${file}"
+            return 1
+        fi
+        log "Existing ${file} saved to ${backup}"
+    fi
+    chmod 0644 "$tmp" 2>/dev/null || true
+    if ! mv -fT "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
     fi
 }
 
@@ -2547,13 +2869,12 @@ write_ssh_agent_profile() {
 if [ -z "${SSH_AUTH_SOCK:-}" ] && command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1; then
     _wsl2_agent_dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}/ssh-agent-$(id -u)}"
     [ -e "$_wsl2_agent_dir" ] || mkdir -m 700 "$_wsl2_agent_dir" 2>/dev/null || true
-    # Only a directory of the user, not a link; the fallback must also be mode 700.
+    # Only a directory of the user, not a link, mode 700 (XDG_RUNTIME_DIR and fallback alike).
     _wsl2_agent_ok=0
     if [ -d "$_wsl2_agent_dir" ] && [ ! -L "$_wsl2_agent_dir" ] &&
-        [ "$(stat -c %u "$_wsl2_agent_dir" 2>/dev/null)" = "$(id -u)" ]; then
-        if [ -n "${XDG_RUNTIME_DIR:-}" ] || [ "$(stat -c %a "$_wsl2_agent_dir" 2>/dev/null)" = 700 ]; then
-            _wsl2_agent_ok=1
-        fi
+        [ "$(stat -c %u "$_wsl2_agent_dir" 2>/dev/null)" = "$(id -u)" ] &&
+        [ "$(stat -c %a "$_wsl2_agent_dir" 2>/dev/null)" = 700 ]; then
+        _wsl2_agent_ok=1
     fi
     if [ "$_wsl2_agent_ok" = 1 ]; then
         SSH_AUTH_SOCK="$_wsl2_agent_dir/ssh-agent.sock"
@@ -2678,6 +2999,134 @@ USAGE
 # running it, so a download cut short (bash <(curl ...)) stops with a syntax error before any
 # change. The body keeps the column it had at the top level, so the heredocs it writes stay as
 # they are.
+ensure_fnm_install_dependencies() {
+    local required_packages=(curl unzip)
+    local missing_packages=()
+    local unresolved_packages=()
+    local pkg
+
+    for pkg in "${required_packages[@]}"; do
+        command -v "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
+    done
+
+    if [ ${#missing_packages[@]} -eq 0 ]; then
+        return 0
+    fi
+
+    warn "Missing fnm prerequisites: ${missing_packages[*]}. Attempting to install them..."
+    common_safe_install "${missing_packages[@]}" || true
+
+    for pkg in "${missing_packages[@]}"; do
+        command -v "$pkg" >/dev/null 2>&1 || unresolved_packages+=("$pkg")
+    done
+
+    if [ ${#unresolved_packages[@]} -eq 0 ]; then
+        log "fnm prerequisites installed successfully"
+        return 0
+    fi
+
+    warn "Skipping fnm/Node.js installation because required packages are still missing: ${unresolved_packages[*]}"
+    return 1
+}
+
+# Function to install fnm for a user
+install_fnm_for_user() {
+    local username=$1
+    local user_home
+    user_home=$(common_user_home "$username" || echo "/home/$username")
+
+    log "Installing fnm for user: $username"
+
+    local fnm_dir fnm_install_script
+    # The binary comes from the pinned fnm release; it and the setup script sit in a fresh
+    # directory in /tmp (not root's TMPDIR, which the user may not reach) that only root can
+    # write and the user can read.
+    if ! common_temp_dir fnm_dir /tmp || ! chmod 755 "$fnm_dir" || ! common_fetch_pinned_binary fnm "$fnm_dir"; then
+        [ -z "${fnm_dir:-}" ] || rm -rf "$fnm_dir"
+        warn "Could not fetch the pinned fnm release; skipping fnm for $username"
+        return 1
+    fi
+    fnm_install_script="$fnm_dir/fnm-setup.sh"
+
+    cat > "$fnm_install_script" <<'FNMINSTALL'
+#!/bin/bash
+set -e
+
+export HOME="$1"
+export USER="$2"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export XDG_RUNTIME_DIR="$XDG_STATE_HOME/fnm-runtime"
+
+# The fnm binary that the calling script checked against its pinned SHA-256
+install -D -m 755 "$3" "$XDG_DATA_HOME/fnm/fnm"
+
+# Make fnm available in this non-interactive shell
+export PATH="$XDG_DATA_HOME/fnm:$PATH"
+mkdir -p "$XDG_RUNTIME_DIR"
+
+if ! command -v fnm >/dev/null 2>&1; then
+    echo "fnm binary not found in PATH after install"
+    exit 1
+fi
+
+# Load fnm environment in the current shell
+# Use bash here because this installer itself runs via bash
+
+eval "$(fnm env --shell bash)"
+
+# Install latest LTS, activate it, and make it default
+fnm install --lts --use
+CURRENT_NODE="$(fnm current)"
+fnm default "$CURRENT_NODE"
+
+# Enable Corepack for pnpm/yarn where available
+if command -v corepack >/dev/null 2>&1; then
+    corepack enable || true
+fi
+
+# Output versions for verification
+node --version
+npm --version
+FNMINSTALL
+
+    chmod +x "$fnm_install_script"
+
+    local fnm_status=0
+    if [ "$username" = "root" ]; then
+        bash "$fnm_install_script" "$user_home" "$username" "$fnm_dir/fnm" || fnm_status=$?
+    else
+        su - "$username" -c "bash '$fnm_install_script' '$user_home' '$username' '$fnm_dir/fnm'" || fnm_status=$?
+    fi
+    rm -rf "$fnm_dir"
+
+    local fnm_bin="$user_home/.local/share/fnm/fnm"
+    if [ "$fnm_status" -ne 0 ] || [ ! -x "$fnm_bin" ]; then
+        rm -f "$fnm_install_script"
+        warn "fnm/Node installation failed for $username"
+        return 1
+    fi
+    local chown_failed=0 chown_path
+    for chown_path in "$user_home/.local/share/fnm" "$user_home/.local/state/fnm-runtime" "$user_home/.npm"; do
+        if [ -e "$chown_path" ] && ! chown -R "$username:$username" "$chown_path" 2>/dev/null; then
+            warn "Could not change ownership of ${chown_path} to ${username}"
+            chown_failed=1
+        fi
+    done
+    if [ -f "$user_home/.bashrc" ] && ! chown "$username:$username" "$user_home/.bashrc" 2>/dev/null; then
+        warn "Could not change ownership of ${user_home}/.bashrc to ${username}"
+        chown_failed=1
+    fi
+
+    rm -f "$fnm_install_script"
+    if [ "$chown_failed" -ne 0 ]; then
+        warn "fnm/Node installation failed for $username: files could not be assigned to the user"
+        return 1
+    fi
+    log "fnm installed successfully for $username"
+    log "fnm setup completed for $username"
+}
+
 optimize_main() {
 case "${1:-}" in
     -h|--help)
@@ -2889,7 +3338,7 @@ if $CONFIGURE_WSL_CONF; then
 
     # Create optimized wsl.conf. Do not write an empty [user] default because
     # WSL expects this key to contain a real Linux user name.
-    render_wsl_conf "" > /etc/wsl.conf
+    write_wsl_conf_merged ""
 
     WSL_RESTART_REQUIRED=true
     note_post_restart "Run 'wsl --shutdown' in Windows PowerShell so the new /etc/wsl.conf (including systemd) is applied."
@@ -3076,7 +3525,7 @@ if $CREATE_USER; then
         fi
 
         # Ensure user is in sudo group
-        if ! groups "$NEW_USER" | grep -q sudo; then
+        if ! grep -q sudo <<<"$(groups "$NEW_USER" 2>/dev/null || true)"; then
             /usr/sbin/usermod -aG sudo "$NEW_USER"
             log "Added $NEW_USER to sudo group"
         fi
@@ -3129,7 +3578,7 @@ if $CREATE_USER; then
 
             # Update wsl.conf with default user
             if $CONFIGURE_WSL_CONF; then
-                render_wsl_conf "$NEW_USER" > /etc/wsl.conf
+                write_wsl_conf_merged "$NEW_USER"
                 log "Set $NEW_USER as default user in wsl.conf"
                 info "Default user will apply after WSL restart (wsl --shutdown)"
             fi
@@ -3346,7 +3795,7 @@ GOEOF
             if ! grep -q "golang" "$bashrc_path"; then
                 cat >> "$bashrc_path" <<'BASHEOF'
 
-# Go environment (install-go-latest)
+# Go environment (golang, install-go-latest)
 export PATH=/usr/local/go/bin:$PATH
 export GOPATH=$HOME/go
 export PATH=$GOPATH/bin:$PATH
@@ -3388,138 +3837,26 @@ section "${SYMBOL_PACKAGE} Node.js Installation (fnm + LTS)"
 log "Installing fnm and Node.js LTS..."
 # Clean-OS target: do not carry legacy Node manager migration/removal logic here.
 
-ensure_fnm_install_dependencies() {
-    local required_packages=(curl unzip)
-    local missing_packages=()
-    local unresolved_packages=()
-    local pkg
-
-    for pkg in "${required_packages[@]}"; do
-        command -v "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
-    done
-
-    if [ ${#missing_packages[@]} -eq 0 ]; then
-        return 0
-    fi
-
-    warn "Missing fnm prerequisites: ${missing_packages[*]}. Attempting to install them..."
-    common_safe_install "${missing_packages[@]}" || true
-
-    for pkg in "${missing_packages[@]}"; do
-        command -v "$pkg" >/dev/null 2>&1 || unresolved_packages+=("$pkg")
-    done
-
-    if [ ${#unresolved_packages[@]} -eq 0 ]; then
-        log "fnm prerequisites installed successfully"
-        return 0
-    fi
-
-    warn "Skipping fnm/Node.js installation because required packages are still missing: ${unresolved_packages[*]}"
-    return 1
-}
-
-# Function to install fnm for a user
-install_fnm_for_user() {
-    local username=$1
-    local user_home
-    user_home=$(common_user_home "$username" || echo "/home/$username")
-
-    log "Installing fnm for user: $username"
-
-    local fnm_dir fnm_install_script
-    # The binary comes from the pinned fnm release; it and the setup script sit in a fresh
-    # directory in /tmp (not root's TMPDIR, which the user may not reach) that only root can
-    # write and the user can read.
-    if ! common_temp_dir fnm_dir /tmp || ! chmod 755 "$fnm_dir" || ! common_fetch_pinned_binary fnm "$fnm_dir"; then
-        [ -z "${fnm_dir:-}" ] || rm -rf "$fnm_dir"
-        warn "Could not fetch the pinned fnm release; skipping fnm for $username"
-        return 1
-    fi
-    fnm_install_script="$fnm_dir/fnm-setup.sh"
-
-    cat > "$fnm_install_script" <<'FNMINSTALL'
-#!/bin/bash
-set -e
-
-export HOME="$1"
-export USER="$2"
-export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
-export XDG_RUNTIME_DIR="$XDG_STATE_HOME/fnm-runtime"
-
-# The fnm binary that the calling script checked against its pinned SHA-256
-install -D -m 755 "$3" "$XDG_DATA_HOME/fnm/fnm"
-
-# Make fnm available in this non-interactive shell
-export PATH="$XDG_DATA_HOME/fnm:$PATH"
-mkdir -p "$XDG_RUNTIME_DIR"
-
-if ! command -v fnm >/dev/null 2>&1; then
-    echo "fnm binary not found in PATH after install"
-    exit 1
-fi
-
-# Load fnm environment in the current shell
-# Use bash here because this installer itself runs via bash
-
-eval "$(fnm env --shell bash)"
-
-# Install latest LTS, activate it, and make it default
-fnm install --lts --use
-CURRENT_NODE="$(fnm current)"
-fnm default "$CURRENT_NODE"
-
-# Enable Corepack for pnpm/yarn where available
-if command -v corepack >/dev/null 2>&1; then
-    corepack enable || true
-fi
-
-# Output versions for verification
-node --version
-npm --version
-FNMINSTALL
-
-    chmod +x "$fnm_install_script"
-
-    if [ "$username" = "root" ]; then
-        bash "$fnm_install_script" "$user_home" "$username" "$fnm_dir/fnm"
-    else
-        su - "$username" -c "bash '$fnm_install_script' '$user_home' '$username' '$fnm_dir/fnm'"
-    fi
-    rm -rf "$fnm_dir"
-
-    local fnm_bin="$user_home/.local/share/fnm/fnm"
-    if [ -x "$fnm_bin" ]; then
-        log "fnm installed successfully for $username"
-    else
-        warn "fnm installation may have failed for $username"
-    fi
-
-    chown -R "$username:$username" "$user_home/.local/share/fnm" 2>/dev/null || true
-    chown -R "$username:$username" "$user_home/.local/state/fnm-runtime" 2>/dev/null || true
-    chown -R "$username:$username" "$user_home/.npm" 2>/dev/null || true
-    chown "$username:$username" "$user_home/.bashrc" 2>/dev/null || true
-
-    rm -f "$fnm_install_script"
-
-    log "fnm setup completed for $username"
-}
-
 if ensure_fnm_install_dependencies; then
+    FNM_INSTALL_FAILED=false
     # Install fnm for root
-    install_fnm_for_user "root" || warn "fnm installation for root failed"
+    install_fnm_for_user "root" || { warn "fnm installation for root failed"; FNM_INSTALL_FAILED=true; }
 
     # Install fnm for regular user if created
     if [ -n "${NEW_USER:-}" ] && $CREATE_USER; then
-        install_fnm_for_user "$NEW_USER" || warn "fnm installation for $NEW_USER failed"
+        install_fnm_for_user "$NEW_USER" || { warn "fnm installation for $NEW_USER failed"; FNM_INSTALL_FAILED=true; }
     fi
 
     # Install fnm for the active non-root user when different from the users above
     if [ -n "${DOCKER_USER:-}" ] && [ "$DOCKER_USER" != "root" ] && [ "$DOCKER_USER" != "${NEW_USER:-}" ]; then
-        install_fnm_for_user "$DOCKER_USER" || warn "fnm installation for $DOCKER_USER failed"
+        install_fnm_for_user "$DOCKER_USER" || { warn "fnm installation for $DOCKER_USER failed"; FNM_INSTALL_FAILED=true; }
     fi
 
-    log "Node.js and fnm installation completed"
+    if $FNM_INSTALL_FAILED; then
+        warn "Node.js and fnm installation incomplete; review the messages above"
+    else
+        log "Node.js and fnm installation completed"
+    fi
 fi
 else
     log "Skipping Node.js/fnm installation"
@@ -3576,7 +3913,11 @@ if $INSTALL_DOCKER; then
         "docker-buildx-plugin"
         "docker-compose-plugin"
     )
-    common_safe_install "${docker_packages[@]}" || warn "Some Docker packages were not installed"
+    if ! common_safe_install "${docker_packages[@]}" ||
+        ! common_packages_installed "${docker_packages[@]}"; then
+        error "Docker packages installation failed; required packages are missing"
+        exit 1
+    fi
 
     if ! command -v docker >/dev/null 2>&1; then
         error "Docker installation failed - docker binary not found"
@@ -3584,18 +3925,7 @@ if $INSTALL_DOCKER; then
     fi
 
     mkdir -p /etc/docker
-    cat > /etc/docker/daemon.json <<'EOF'
-{
-  "log-driver": "json-file",
-  "log-opts": {
-    "max-size": "10m",
-    "max-file": "3"
-  },
-  "features": {
-    "buildkit": true
-  }
-}
-EOF
+    write_docker_daemon_json
 
     if service_actions_available; then
         systemctl enable --now docker || {
@@ -4123,8 +4453,8 @@ if $ENABLE_AUTO_UPDATES; then
     # Install unattended-upgrades with availability check
     common_safe_install unattended-upgrades apt-listchanges || warn "Automatic update packages were not installed"
 
-    common_render_debian_unattended_upgrades_conf > /etc/apt/apt.conf.d/50unattended-upgrades
-    common_render_apt_periodic_auto_upgrades_conf > /etc/apt/apt.conf.d/20auto-upgrades
+    write_apt_config_with_backup /etc/apt/apt.conf.d/50unattended-upgrades common_render_debian_unattended_upgrades_conf
+    write_apt_config_with_backup /etc/apt/apt.conf.d/20auto-upgrades common_render_apt_periodic_auto_upgrades_conf
 
     log "Automatic security updates configured"
 else

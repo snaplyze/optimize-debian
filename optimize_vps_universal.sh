@@ -5,7 +5,7 @@ set -Eeuo pipefail
 export LC_ALL=C
 export LANG=C
 
-SCRIPT_VERSION="2.1.0"
+SCRIPT_VERSION="2.2.0"
 LOG_FILE="/var/log/vps_universal_optimization.log"
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-$0}"
 SCRIPT_PATH="$(readlink -f "$SCRIPT_SOURCE" 2>/dev/null || printf '%s' "$SCRIPT_SOURCE")"
@@ -78,8 +78,8 @@ EOF
 }
 common_render_debian_unattended_upgrades_conf() {
     cat <<'EOF'
-Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 };
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
 Unattended-Upgrade::MinimalSteps "true";
@@ -146,6 +146,121 @@ common_safe_write_sudoers() {
         rm -f "$tmp_file"
         return 1
     fi
+}
+
+common_is_valid_ssh_public_key() {
+    local key="${1:-}"
+    local key_file rc=0
+
+    case "$key" in
+        *$'\n'* | *$'\r'*) return 1 ;;
+        ssh-ed25519\ * | ssh-rsa\ * | ecdsa-sha2-nistp256\ * | ecdsa-sha2-nistp384\ * | ecdsa-sha2-nistp521\ * | \
+            sk-ssh-ed25519@openssh.com\ * | sk-ecdsa-sha2-nistp256@openssh.com\ *) ;;
+        *) return 1 ;;
+    esac
+    key_file="$(mktemp)" || return 1
+    printf '%s\n' "$key" > "$key_file"
+    ssh-keygen -l -f "$key_file" >/dev/null 2>&1 < /dev/null || rc=1
+    rm -f "$key_file"
+    return "$rc"
+}
+
+common_validate_admin_account() {
+    local username="${1:-}" entry uid shell
+
+    [ -n "$username" ] || return 2
+    entry="$(getent passwd "$username" 2>/dev/null || true)"
+    [ -n "$entry" ] || return 1
+    uid="$(cut -d: -f3 <<<"$entry")"
+    shell="$(cut -d: -f7 <<<"$entry")"
+    [[ "$uid" =~ ^[0-9]+$ ]] || return 2
+    if [ "$uid" -eq 0 ] || [ "$uid" -lt 1000 ] || [ "$uid" -eq 65534 ]; then
+        return 2
+    fi
+    case "${shell:-}" in
+        */nologin | */false) return 3 ;;
+    esac
+    return 0
+}
+
+common_reject_symlink_path() {
+    local path="${1:-}" part prefix=""
+
+    [ -n "$path" ] || return 1
+    case "$path" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    local IFS='/'
+    for part in $path; do
+        [ -n "$part" ] || continue
+        prefix="$prefix/$part"
+        if [ -L "$prefix" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+common_append_authorized_keys() {
+    local user="${1:-}" target="${2:-}" key="${3:-}" file="${4:-}"
+    local dir tmp line
+
+    [ -n "$user" ] && [ -n "$target" ] || return 1
+    [ -n "$key" ] || [ -n "$file" ] || return 1
+    dir="$(dirname "$target")"
+    if ! common_reject_symlink_path "$dir"; then
+        warn "Refusing to write authorized_keys through a symlinked path: $target"
+        return 1
+    fi
+    if [ ! -d "$dir" ]; then
+        install -d -m 700 "$dir" || return 1
+    fi
+    tmp="$(mktemp "$dir/.authorized_keys.XXXXXX")" || return 1
+    if [ -f "$target" ] && [ ! -L "$target" ]; then
+        if ! cat "$target" > "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    if [ -s "$tmp" ] && [ "$(tail -c 1 "$tmp" | wc -l)" -eq 0 ]; then
+        if ! printf '\n' >> "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        common_is_valid_ssh_public_key "$line" || continue
+        if ! grep -Fqx -- "$line" "$tmp"; then
+            if ! printf '%s\n' "$line" >> "$tmp"; then
+                rm -f "$tmp"
+                return 1
+            fi
+        fi
+    done < <(if [ -n "$key" ]; then printf '%s\n' "$key"; else cat "$file"; fi)
+    if ! chmod 600 "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [ "$user" != root ]; then
+        chown "$user:" "$tmp" 2>/dev/null || true
+    fi
+    if ! mv -fT "$tmp" "$target"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+common_packages_installed() {
+    local package status
+
+    [ $# -gt 0 ] || return 1
+    for package in "$@"; do
+        status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || return 1
+        [ "$status" = "install ok installed" ] || return 1
+    done
+    return 0
 }
 fi
 
@@ -243,12 +358,15 @@ common_package_available() {
 # version that the release provides.
 common_package_installed_from() {
     local release="${1:-}"
-    local package version
+    local package line status version
     shift || true
 
     [ -n "$release" ] && [ $# -gt 0 ] || return 1
     for package in "$@"; do
-        version="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" || return 1
+        line="$(dpkg-query -W -f='${Status}\t${Version}' "$package" 2>/dev/null)" || return 1
+        status="${line%%$'\t'*}"
+        version="${line#*$'\t'}"
+        [ "$status" = "install ok installed" ] || return 1
         [ -n "$version" ] || return 1
         LC_ALL=C apt-cache madison "$package" 2>/dev/null | \
             awk -F'|' -v suite=" ${release}/" -v version="$version" \
@@ -458,6 +576,12 @@ common_temp_dir() {
 common_remove_temp_dirs() {
     local dir
 
+    if [ -n "${COMMON_GO_SWAP_PREFIX:-}" ] && [ -n "${COMMON_GO_SWAP_BACKUP:-}" ] &&
+        [ -e "$COMMON_GO_SWAP_BACKUP" ] && [ ! -e "$COMMON_GO_SWAP_PREFIX" ]; then
+        mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null || true
+    fi
+    COMMON_GO_SWAP_PREFIX=""
+    COMMON_GO_SWAP_BACKUP=""
     for dir in ${COMMON_TEMP_DIRS[@]+"${COMMON_TEMP_DIRS[@]}"}; do
         [ ! -d "$dir" ] || rm -rf -- "$dir"
     done
@@ -527,12 +651,26 @@ common_install_apt_key() {
         *.asc) cp "$tmp_dir/key" "$tmp_dir/keyring" || status=1 ;;
         *) GNUPGHOME="$tmp_dir/gnupg" gpg --batch --yes --dearmor -o "$tmp_dir/keyring" "$tmp_dir/key" || status=1 ;;
     esac
-    if [ "$status" -ne 0 ] || ! install -m 644 "$tmp_dir/keyring" "$keyring"; then
-        rm -rf "$tmp_dir"
+    local keyring_dir keyring_tmp=""
+    keyring_dir="$(dirname "$keyring")"
+    if [ "$status" -eq 0 ] && ! install -d -m 0755 "$keyring_dir"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! keyring_tmp="$(mktemp "$keyring_dir/.$(basename "$keyring").XXXXXX")"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! install -m 644 "$tmp_dir/keyring" "$keyring_tmp"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! mv -fT "$keyring_tmp" "$keyring"; then
+        status=1
+    fi
+    [ -z "$keyring_tmp" ] || rm -f "$keyring_tmp"
+    rm -rf "$tmp_dir"
+    if [ "$status" -ne 0 ]; then
         error "Could not write the APT key $keyring"
         return 1
     fi
-    rm -rf "$tmp_dir"
 }
 fi
 
@@ -1110,14 +1248,12 @@ FISH_EOF
 
 # Fast Node Manager (fnm) hook
 FISH_EOF
-    if [ "$profile" = wsl2 ]; then
-        cat <<'FISH_EOF'
+    cat <<'FISH_EOF'
 if test -d "$HOME/.local/share/fnm"
     set -gx FNM_PATH "$HOME/.local/share/fnm"
     fish_add_path -g "$FNM_PATH"
 end
 FISH_EOF
-    fi
     cat <<'FISH_EOF'
 if command -v fnm >/dev/null 2>&1
     fnm env --use-on-cd --shell fish | source
@@ -1520,8 +1656,11 @@ extract() {
 
 export FNM_PATH="$HOME/.local/share/fnm"
 export PATH="$FNM_PATH:$PATH"
-export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
-mkdir -p "$XDG_RUNTIME_DIR"
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
 if command -v fnm >/dev/null 2>&1; then
     eval "$(fnm env --use-on-cd --shell bash)"
 fi
@@ -1578,6 +1717,10 @@ common_ensure_user_dir() {
     local user="${1:-}" dir="${2:-}"
 
     [ -n "$user" ] && [ -n "$dir" ] || return 1
+    if ! common_reject_symlink_path "$dir"; then
+        warn "Refusing to use a directory path with a symlink: $dir"
+        return 1
+    fi
     if [ ! -d "$dir" ]; then
         install -d -m 0755 "$dir" || return 1
         if [ "$user" != root ]; then
@@ -1689,16 +1832,43 @@ common_setup_fish() {
 common_setup_bashrc() {
     local user="${1:-}" home="${2:-}" profile="${3:-}"
     local bashrc="${2:-}/.bashrc"
-    local config backup
+    local config backup tmp
 
     if [ -z "$home" ] || [ ! -d "$home" ]; then
         warn "Home directory ${home:-(none)} of $user is missing; its Bash configuration is skipped"
         return 1
     fi
+    if ! common_reject_symlink_path "$home"; then
+        warn "Refusing to write .bashrc for $user through a symlinked home path: $home"
+        return 1
+    fi
     config="$(common_render_bashrc "$profile")" || return 1
-    if [ -f "$bashrc" ] && ! head -n 1 "$bashrc" | grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$'; then
+    tmp="$(mktemp "$home/.bashrc.XXXXXX")" || return 1
+    if ! printf '%s\n' "$config" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ]; then
+        chmod --reference="$bashrc" "$tmp" 2>/dev/null || true
+    else
+        chmod 0644 "$tmp" 2>/dev/null || true
+    fi
+    if [ "$user" != root ]; then
+        chown "$user:" "$tmp" 2>/dev/null || true
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && cmp -s "$tmp" "$bashrc"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && ! grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$' <<<"$(head -n 1 "$bashrc")"; then
         # Without a copy the user's own .bashrc is not replaced.
-        if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || ! cat "$bashrc" > "$backup"; then
+        if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")"; then
+            rm -f "$tmp"
+            warn "Could not back up the existing .bashrc of $user; it is left as it is"
+            return 1
+        fi
+        if ! cat "$bashrc" > "$backup"; then
+            rm -f "$backup" "$tmp"
             warn "Could not back up the existing .bashrc of $user; it is left as it is"
             return 1
         fi
@@ -1706,9 +1876,9 @@ common_setup_bashrc() {
         chmod --reference="$bashrc" "$backup" 2>/dev/null || true
         log "Backed up existing .bashrc for $user to $backup"
     fi
-    printf '%s\n' "$config" > "$bashrc" || return 1
-    if [ "$user" != root ]; then
-        chown "$user:" "$bashrc" 2>/dev/null || true
+    if ! mv -fT "$tmp" "$bashrc"; then
+        rm -f "$tmp"
+        return 1
     fi
 }
 
@@ -1718,8 +1888,8 @@ common_setup_bashrc() {
 # sums. Returns 1 when <tool> has no pin for the architecture.
 common_pinned_download() {
     case "${1:-}:${2:-}" in
-        starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136 ;;
-        starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;;
+        starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-unknown-linux-gnu.tar.gz 8bff47a7f67f38cd540eb2de91e7a9664b23653de6721484e248e86aa948a0b0 ;;
+        starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-aarch64-unknown-linux-musl.tar.gz d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4 ;;
         fnm:amd64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip 7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;;
         fnm:arm64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip 4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;;
         go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
@@ -1754,7 +1924,7 @@ common_fetch_verified() {
         error "Checksum mismatch for $url: expected $expected, got ${actual:-nothing}"
         return 1
     fi
-    if ! mv -f "$tmp_dir/download" "$dest"; then
+    if ! mv -fT "$tmp_dir/download" "$dest"; then
         rm -rf "$tmp_dir"
         error "Could not move the download of $url to $dest"
         return 1
@@ -1800,17 +1970,29 @@ common_fetch_pinned_binary() {
 # common_install_starship: the Debian package when the release has one (Debian 13), otherwise
 # the pinned release binary in /usr/local/bin. Returns 1 when starship could not be installed.
 common_install_starship() {
-    local tmp_dir status=0
+    local bin="${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"
+    local tmp_dir install_dir tmp_bin current status=0
 
-    command -v starship >/dev/null 2>&1 && return 0
-    if common_package_available starship && common_safe_install starship && command -v starship >/dev/null 2>&1; then
-        return 0
+    if command -v starship >/dev/null 2>&1; then
+        current="$(starship --version 2>/dev/null | awk 'NR == 1 { print $2 }')"
+        if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "1.28.1" | sort -V | head -n 1)" = "1.28.1" ]; then
+            return 0
+        fi
     fi
-
     common_temp_dir tmp_dir || return 1
-    if ! common_fetch_pinned_binary starship "$tmp_dir" ||
-        ! install -m 755 "$tmp_dir/starship" "${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"; then
-        status=1
+    if ! common_fetch_pinned_binary starship "$tmp_dir"; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+    install_dir="$(dirname "$bin")"
+    if ! install -d -m 0755 "$install_dir" ||
+        ! tmp_bin="$(mktemp "$install_dir/.starship.XXXXXX")" ||
+        ! install -m 755 "$tmp_dir/starship" "$tmp_bin" ||
+        ! mv -fT "$tmp_bin" "$bin"; then
+        [ -z "${tmp_bin:-}" ] || rm -f "$tmp_bin"
+        rm -rf "$tmp_dir"
+        error "Could not install the pinned Starship release"
+        return 1
     fi
     rm -rf "$tmp_dir"
     return "$status"
@@ -1820,9 +2002,10 @@ common_install_starship() {
 # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
 common_install_nerd_font() {
     local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
-    local tmp_dir font font_list status=0
+    local tmp_dir font font_list status=0 marker
 
-    if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ]; then
+    marker="$dest/.optimize-debian-nerd-font-3.5.1"
+    if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] && [ -f "$marker" ]; then
         return 0
     fi
     font_list="$(fc-list 2>/dev/null || true)"
@@ -1855,7 +2038,7 @@ common_install_nerd_font() {
         fi
     done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
     rm -rf "$tmp_dir"
-    if [ "$status" -ne 0 ]; then
+    if [ "$status" -ne 0 ] || ! printf '%s\n' '3.5.1' > "$marker"; then
         error "Could not install the JetBrainsMono Nerd Font into $dest"
         return 1
     fi
@@ -1885,6 +2068,9 @@ ADDUSER_BIN="/usr/sbin/adduser"
 # The hardening drop-in sorts before other drop-ins; earlier versions of the Amnezia profile
 # wrote 00-amnezia-host-hardening.conf and 99-amnezia-host-hardening.conf.
 SSH_HARDENING_DROPIN="/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf"
+SSH_ROLLBACK_ACTIVE=false
+SSH_ROLLBACK_BACKUP=""
+SSH_ROLLBACK_LEGACY_PAIRS=()
 SSH_LEGACY_HARDENING_DROPINS=(
     "/etc/ssh/sshd_config.d/00-amnezia-host-hardening.conf"
     "/etc/ssh/sshd_config.d/99-amnezia-host-hardening.conf"
@@ -2094,11 +2280,12 @@ service_unit_start() {
 
 validate_port() {
     local port="${1:-}"
-    [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+    [[ "$port" =~ ^[1-9][0-9]*$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
 }
 
 validate_swap_size_gb() {
-    [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]
+    local size="${1:-}"
+    [[ "$size" =~ ^[1-9][0-9]*$ ]] && [ "${#size}" -le 4 ] && [ "$size" -le 1024 ]
 }
 
 validate_qdisc() {
@@ -2193,6 +2380,8 @@ add_profile() {
 }
 
 parse_args() {
+    local key_line has_valid_key=false
+
     while [ "$#" -gt 0 ]; do
         case "$1" in
         --user)
@@ -2212,6 +2401,10 @@ parse_args() {
                 error "--ssh-public-key requires a value"
                 exit 1
             }
+            if ! common_is_valid_ssh_public_key "$2"; then
+                error "--ssh-public-key is not a valid OpenSSH public key: $2"
+                exit 1
+            fi
             SSH_PUBLIC_KEY="$2"
             shift 2
             ;;
@@ -2341,8 +2534,27 @@ parse_args() {
         exit 1
     fi
 
-    if [ -n "$SSH_PUBLIC_KEY_FILE" ] && [ ! -f "$SSH_PUBLIC_KEY_FILE" ]; then
-        error "SSH public key file not found: ${SSH_PUBLIC_KEY_FILE}"
+    if [ -n "$SSH_PUBLIC_KEY_FILE" ]; then
+        if [ ! -f "$SSH_PUBLIC_KEY_FILE" ]; then
+            error "SSH public key file not found: ${SSH_PUBLIC_KEY_FILE}"
+            exit 1
+        fi
+        has_valid_key=false
+        while IFS= read -r key_line || [ -n "$key_line" ]; do
+            [ -n "$key_line" ] || continue
+            if common_is_valid_ssh_public_key "$key_line"; then
+                has_valid_key=true
+                break
+            fi
+        done < "$SSH_PUBLIC_KEY_FILE"
+        if ! $has_valid_key; then
+            error "No valid OpenSSH public key found in ${SSH_PUBLIC_KEY_FILE}"
+            exit 1
+        fi
+    fi
+
+    if [ -n "$TARGET_USER" ] && ! validate_username "$TARGET_USER"; then
+        error "Invalid username: ${TARGET_USER}"
         exit 1
     fi
 }
@@ -2482,11 +2694,32 @@ warn_if_login_user_not_target_user() {
 
 validate_target_user() {
     if id "$TARGET_USER" >/dev/null 2>&1; then
-        return 0
+        local account_status=0
+        common_validate_admin_account "$TARGET_USER" || account_status=$?
+        case "$account_status" in
+        0) return 0 ;;
+        2)
+            error "User ${TARGET_USER} is root or a system account (UID < 1000); choose a regular administrator"
+            exit 1
+            ;;
+        3)
+            error "User ${TARGET_USER} has a non-login shell and cannot be the SSH administrator"
+            exit 1
+            ;;
+        *)
+            error "Cannot use ${TARGET_USER} as the SSH administrator"
+            exit 1
+            ;;
+        esac
     fi
 
     if ! $CREATE_USER; then
         error "User ${TARGET_USER} does not exist. Re-run with --create-user to provision it."
+        exit 1
+    fi
+
+    if ! validate_username "$TARGET_USER"; then
+        error "Invalid username: ${TARGET_USER}"
         exit 1
     fi
 
@@ -2499,29 +2732,48 @@ user_home_for() {
 
 target_user_has_authorized_keys() {
     local username="$1"
-    local user_home
-    local keys_file
+    local user_home keys_file line
 
     user_home="$(user_home_for "$username")" || return 1
     [ -n "$user_home" ] || return 1
 
     keys_file="$user_home/.ssh/authorized_keys"
     [ -s "$keys_file" ] || return 1
-    grep -Eq '^[[:space:]]*(ssh-|ecdsa-|sk-)' "$keys_file"
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        if common_is_valid_ssh_public_key "$line"; then
+            return 0
+        fi
+    done < "$keys_file"
+    return 1
+}
+
+authorized_keys_file_has_valid_key() {
+    local file="$1" line
+
+    [ -f "$file" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        if common_is_valid_ssh_public_key "$line"; then
+            return 0
+        fi
+    done < "$file"
+    return 1
 }
 
 resolve_authorized_keys_source() {
     local candidate_user="${SUDO_USER:-}"
     local candidate_path=""
 
-    if [ -n "$SSH_PUBLIC_KEY_FILE" ] && [ -f "$SSH_PUBLIC_KEY_FILE" ]; then
+    if [ -n "$SSH_PUBLIC_KEY_FILE" ] && [ -f "$SSH_PUBLIC_KEY_FILE" ] &&
+        authorized_keys_file_has_valid_key "$SSH_PUBLIC_KEY_FILE"; then
         printf '%s\n' "$SSH_PUBLIC_KEY_FILE"
         return 0
     fi
 
     if [ -n "$candidate_user" ] && [ "$candidate_user" != "root" ]; then
         candidate_path="$(user_home_for "$candidate_user" 2>/dev/null || true)/.ssh/authorized_keys"
-        if [ -f "$candidate_path" ]; then
+        if authorized_keys_file_has_valid_key "$candidate_path"; then
             printf '%s\n' "$candidate_path"
             return 0
         fi
@@ -2533,29 +2785,19 @@ resolve_authorized_keys_source() {
 append_authorized_keys_unique() {
     local source_keys="$1"
     local target_keys="$2"
-    local source_line=""
+    local target_user="${TARGET_USER:-}"
 
-    touch "$target_keys"
-    chmod 600 "$target_keys"
-
-    while IFS= read -r source_line || [ -n "$source_line" ]; do
-        [ -n "$source_line" ] || continue
-        if ! grep -Fqx "$source_line" "$target_keys"; then
-            printf '%s\n' "$source_line" >>"$target_keys"
-        fi
-    done <"$source_keys"
+    [ -n "$target_user" ] || target_user="$(stat -c %U "$(dirname "$target_keys")" 2>/dev/null || id -un)"
+    common_append_authorized_keys "$target_user" "$target_keys" "" "$source_keys"
 }
 
 append_authorized_key_line_unique() {
     local source_key="$1"
     local target_keys="$2"
+    local target_user="${TARGET_USER:-}"
 
-    touch "$target_keys"
-    chmod 600 "$target_keys"
-
-    if ! grep -Fqx "$source_key" "$target_keys"; then
-        printf '%s\n' "$source_key" >>"$target_keys"
-    fi
+    [ -n "$target_user" ] || target_user="$(stat -c %U "$(dirname "$target_keys")" 2>/dev/null || id -un)"
+    common_append_authorized_keys "$target_user" "$target_keys" "$source_key"
 }
 
 create_target_user_if_needed() {
@@ -2569,6 +2811,10 @@ create_target_user_if_needed() {
             error "Cannot resolve the home directory of ${TARGET_USER}"
             exit 1
         }
+        if ! common_reject_symlink_path "$user_home/.ssh"; then
+            error "Refusing to use a symlinked SSH directory: ${user_home}/.ssh"
+            exit 1
+        fi
         install -d -m 700 -o "$TARGET_USER" -g "$TARGET_USER" "$user_home/.ssh"
         if [ -n "$SSH_PUBLIC_KEY" ]; then
             append_authorized_key_line_unique "$SSH_PUBLIC_KEY" "$user_home/.ssh/authorized_keys"
@@ -2579,6 +2825,10 @@ create_target_user_if_needed() {
         elif ! target_user_has_authorized_keys "$TARGET_USER"; then
             error "Existing user ${TARGET_USER} has no authorized_keys, but SSH password login will be disabled"
             error "Pass --ssh-public-key or --ssh-public-key-file, or add ${user_home}/.ssh/authorized_keys before hardening"
+            exit 1
+        fi
+        if ! target_user_has_authorized_keys "$TARGET_USER"; then
+            error "Existing user ${TARGET_USER} has no valid SSH public key after merge; SSH hardening is not applied"
             exit 1
         fi
         return 0
@@ -2611,15 +2861,25 @@ create_target_user_if_needed() {
         echo ""
         info "No authorized_keys source detected for the invoking sudo user."
         info "Paste a public key for ${TARGET_USER} so SSH access works after hardening."
-        read -r -p "SSH Public Key: " SSH_PUBLIC_KEY || true
-        if [ -z "$SSH_PUBLIC_KEY" ]; then
-            error "SSH public key cannot be empty when creating a new user without a key source"
-            exit 1
-        fi
+        while true; do
+            read -r -p "SSH Public Key: " SSH_PUBLIC_KEY || SSH_PUBLIC_KEY=""
+            if [ -z "$SSH_PUBLIC_KEY" ]; then
+                error "SSH public key cannot be empty when creating a new user without a key source"
+                exit 1
+            fi
+            if common_is_valid_ssh_public_key "$SSH_PUBLIC_KEY"; then
+                break
+            fi
+            warn "That is not a valid SSH public key. Try again."
+        done
     fi
 
     "$ADDUSER_BIN" --gecos "" --disabled-password "$TARGET_USER"
     user_home="$(user_home_for "$TARGET_USER")"
+    if ! common_reject_symlink_path "$user_home/.ssh"; then
+        error "Refusing to use a symlinked SSH directory: ${user_home}/.ssh"
+        exit 1
+    fi
     install -d -m 700 -o "$TARGET_USER" -g "$TARGET_USER" "$user_home/.ssh"
     if [ -n "$SSH_PUBLIC_KEY" ]; then
         append_authorized_key_line_unique "$SSH_PUBLIC_KEY" "$user_home/.ssh/authorized_keys"
@@ -2627,12 +2887,20 @@ create_target_user_if_needed() {
         append_authorized_keys_unique "$source_keys" "$user_home/.ssh/authorized_keys"
     fi
     chown "$TARGET_USER:$TARGET_USER" "$user_home/.ssh/authorized_keys"
+    if ! target_user_has_authorized_keys "$TARGET_USER"; then
+        error "No valid SSH public key was stored for ${TARGET_USER}; SSH hardening is not applied"
+        exit 1
+    fi
 
     log "Created user ${TARGET_USER}"
     log "SSH authorized_keys prepared for ${TARGET_USER}"
 }
 
 ensure_passwordless_sudo() {
+    if ! command -v sudo >/dev/null 2>&1 || ! command -v visudo >/dev/null 2>&1; then
+        error "sudo with visudo is required before configuring passwordless sudo"
+        exit 1
+    fi
     if ! common_safe_write_sudoers "/etc/sudoers.d/${TARGET_USER}" "$TARGET_USER ALL=(ALL) NOPASSWD:ALL"; then
         error "Failed to configure passwordless sudo for ${TARGET_USER} (sudoers write or visudo check failed, is sudo installed?; the previous file, if any, is unchanged)"
         exit 1
@@ -2663,7 +2931,15 @@ install_base_packages() {
     section "System update and base packages"
     common_apt_update "initial package refresh"
     common_apt_get upgrade -y
-    common_safe_install ca-certificates curl sudo gnupg lsb-release iproute2 nftables fail2ban python3-systemd unattended-upgrades
+    local base_packages=(
+        ca-certificates curl sudo gnupg lsb-release iproute2 nftables fail2ban
+        python3-systemd unattended-upgrades
+    )
+    if ! common_safe_install "${base_packages[@]}" ||
+        ! common_packages_installed "${base_packages[@]}"; then
+        error "Base packages are missing after installation: ${base_packages[*]}"
+        exit 1
+    fi
 }
 
 configure_locales() {
@@ -2857,7 +3133,13 @@ install_docker_ce() {
     common_apt_sources_changed
 
     common_apt_update "Docker repository refresh"
-    common_safe_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    local docker_packages=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
+    if ! common_safe_install "${docker_packages[@]}" ||
+        ! common_packages_installed "${docker_packages[@]}" ||
+        ! command -v docker >/dev/null 2>&1; then
+        error "Docker CE packages are not installed; required packages are missing"
+        return 1
+    fi
 
     if common_systemd_running; then
         service_unit_enable_now docker.service || service_unit_start docker.service || true
@@ -2999,7 +3281,7 @@ SYSCTL_CONNTRACK_EOF
 }
 
 configure_sysctl() {
-    local modules=(tcp_bbr tun wireguard)
+    local modules=(tcp_bbr tun wireguard nf_conntrack)
     local mod total_ram_kb
 
     section "Kernel modules and adaptive sysctl"
@@ -3019,8 +3301,11 @@ configure_sysctl() {
     install -d -m 0755 "$(dirname "$SYSCTL_CONF_FILE")"
     render_sysctl_conf "$total_ram_kb" >"$SYSCTL_CONF_FILE"
     chmod 644 "$SYSCTL_CONF_FILE"
-    sysctl -e -p "$SYSCTL_CONF_FILE" >/dev/null 2>&1 || true
-    log "Sysctl baseline applied (${QDISC}, BBR, RAM ${total_ram_kb:-unknown} kB)"
+    if sysctl -e -p "$SYSCTL_CONF_FILE" >/dev/null 2>&1; then
+        log "Sysctl baseline applied (${QDISC}, BBR, RAM ${total_ram_kb:-unknown} kB)"
+    else
+        warn "sysctl -e -p ${SYSCTL_CONF_FILE} reported errors; check the values with sysctl --system"
+    fi
 }
 
 render_fail2ban_jail() {
@@ -3030,6 +3315,8 @@ bantime = 3600
 findtime = 600
 maxretry = 5
 backend = systemd
+banaction = nftables-multiport
+banaction_allports = nftables-allports
 
 [sshd]
 enabled = true
@@ -3056,12 +3343,23 @@ configure_fail2ban() {
         render_fail2ban_jail >"$FAIL2BAN_JAIL_FILE"
     fi
 
+    local failed=0
     if common_systemd_running; then
-        service_unit_enable_now fail2ban.service || service_unit_start fail2ban.service || true
-        systemctl restart fail2ban.service >/dev/null 2>&1 || true
+        if ! service_unit_enable_now fail2ban.service && ! service_unit_start fail2ban.service; then
+            warn "Could not enable or start fail2ban.service"
+            failed=1
+        fi
+        if ! systemctl restart fail2ban.service >/dev/null 2>&1; then
+            warn "Could not restart fail2ban.service"
+            failed=1
+        fi
     fi
 
-    log "Fail2Ban configured for SSH (port ${SSH_PORT})"
+    if [ "$failed" -eq 0 ]; then
+        log "Fail2Ban configured for SSH (port ${SSH_PORT})"
+    else
+        warn "Fail2Ban configuration was written but the service did not start cleanly"
+    fi
 }
 
 render_ssh_hardening_dropin() {
@@ -3141,14 +3439,103 @@ revert_ssh_hardening_dropin() {
     return "$rc"
 }
 
+ssh_socket_active_or_enabled() {
+    common_systemd_running || return 1
+    systemctl is-active --quiet ssh.socket 2>/dev/null || systemctl is-enabled --quiet ssh.socket 2>/dev/null
+}
+
+preflight_system_checks() {
+    if ! common_systemd_running && [ "$SSH_PORT" != "$(current_ssh_port)" ]; then
+        error "systemd is not available, so the SSH service cannot be restarted to move it to port ${SSH_PORT}"
+        error "Keep the current SSH port, or restart the SSH service yourself and re-run the script"
+        exit 1
+    fi
+    if [ "$SSH_PORT" != "$(current_ssh_port)" ] && ssh_socket_active_or_enabled; then
+        error "ssh.socket is active or enabled, so changing --ssh-port would not move the SSH listener"
+        error "Keep the current port or configure an ssh.socket override manually before changing it"
+        exit 1
+    fi
+    local sshd_dump explicit_ports
+    if ! sshd_dump="$(sshd -T 2>/dev/null)"; then
+        error "sshd -T failed; cannot verify the SSH port before making changes"
+        exit 1
+    fi
+    explicit_ports="$(awk '$1 == "listenaddress" { print $2 }' <<<"$sshd_dump" | awk -v p="$SSH_PORT" '
+        /:[0-9]+$/ { n = split($0, a, ":"); if (a[n] != p) print $0 }
+    ')"
+    if [ -n "$explicit_ports" ]; then
+        error "sshd ListenAddress sets another port; refusing to change --ssh-port: ${explicit_ports}"
+        exit 1
+    fi
+}
+
+validate_firewall_candidate() {
+    local tmp
+    command -v nft >/dev/null 2>&1 || { error "nft is not installed; install nftables and re-run the script"; exit 1; }
+    tmp="$(mktemp "$(dirname "$NFTABLES_CONF")/.nftables-precheck.XXXXXX")" || {
+        error "Could not allocate a temporary nftables configuration"
+        exit 1
+    }
+    if ! render_nftables_conf >"$tmp" || ! nft -c -f "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        error "nftables configuration check failed before SSH restart; SSH was not changed"
+        exit 1
+    fi
+    rm -f "$tmp"
+}
+
+commit_ssh_hardening_rollback() {
+    local i
+
+    if [ "${SSH_ROLLBACK_ACTIVE:-false}" != true ]; then
+        return 0
+    fi
+    [ -z "${SSH_ROLLBACK_BACKUP:-}" ] || rm -f "$SSH_ROLLBACK_BACKUP"
+    for ((i = 1; i < ${#SSH_ROLLBACK_LEGACY_PAIRS[@]}; i += 2)); do
+        rm -f "${SSH_ROLLBACK_LEGACY_PAIRS[$i]}"
+    done
+    SSH_ROLLBACK_ACTIVE=false
+    SSH_ROLLBACK_BACKUP=""
+    SSH_ROLLBACK_LEGACY_PAIRS=()
+}
+
+rollback_ssh_hardening_after_firewall_failure() {
+    local rc=0
+
+    if [ "${SSH_ROLLBACK_ACTIVE:-false}" != true ]; then
+        return 0
+    fi
+    error "Firewall configuration failed after SSH restart; reverting the SSH hardening drop-in"
+    if ! revert_ssh_hardening_dropin "${SSH_ROLLBACK_BACKUP:-}" ${SSH_ROLLBACK_LEGACY_PAIRS[@]+"${SSH_ROLLBACK_LEGACY_PAIRS[@]}"}; then
+        rc=1
+    fi
+    SSH_ROLLBACK_ACTIVE=false
+    SSH_ROLLBACK_BACKUP=""
+    SSH_ROLLBACK_LEGACY_PAIRS=()
+    if restart_ssh_service; then
+        if [ "$rc" -eq 0 ]; then
+            error "Previous SSH drop-in restored (${SSH_HARDENING_DROPIN}) and the SSH service is running again; the new settings are not applied"
+        fi
+    else
+        error "The SSH service still does not start after restoring ${SSH_HARDENING_DROPIN}; check 'systemctl status ssh' and 'journalctl -u ssh' on the console"
+    fi
+    return "$rc"
+}
+
 configure_ssh_hardening() {
     local backup=""
     local legacy legacy_backup
     local legacy_paths=()
     local legacy_backups=()
+    local legacy_pairs=()
     local mismatches line
 
     section "SSH hardening"
+
+    commit_ssh_hardening_rollback
+    SSH_ROLLBACK_ACTIVE=false
+    SSH_ROLLBACK_BACKUP=""
+    SSH_ROLLBACK_LEGACY_PAIRS=()
 
     # Without systemd sshd is not restarted, so it keeps its old port while
     # configure_firewall opens only the new one.
@@ -3186,11 +3573,12 @@ configure_ssh_hardening() {
             if ! cp -p "$legacy" "$legacy_backup"; then
                 rm -f "$legacy_backup"
                 error "Could not back up ${legacy}"
-                revert_ssh_hardening_dropin "$backup" ${legacy_paths[@]+"${legacy_paths[@]}"} ${legacy_backups[@]+"${legacy_backups[@]}"} || true
+                revert_ssh_hardening_dropin "$backup" ${legacy_pairs[@]+"${legacy_pairs[@]}"} || true
                 exit 1
             fi
             legacy_paths+=("$legacy")
             legacy_backups+=("$legacy_backup")
+            legacy_pairs+=("$legacy" "$legacy_backup")
         fi
     done
 
@@ -3206,7 +3594,7 @@ configure_ssh_hardening() {
 
     if ! sshd -t; then
         error "SSH configuration test failed; reverting the SSH hardening drop-in ${SSH_HARDENING_DROPIN}"
-        revert_ssh_hardening_dropin "$backup" ${legacy_paths[@]+"${legacy_paths[@]}"} ${legacy_backups[@]+"${legacy_backups[@]}"} || true
+        revert_ssh_hardening_dropin "$backup" ${legacy_pairs[@]+"${legacy_pairs[@]}"} || true
         exit 1
     fi
 
@@ -3222,7 +3610,7 @@ configure_ssh_hardening() {
             error "  sshd -T failed"
         fi
         error "A drop-in in $(dirname "$SSH_HARDENING_DROPIN") that sorts first, or a line above the Include in /etc/ssh/sshd_config, sets them"
-        revert_ssh_hardening_dropin "$backup" ${legacy_paths[@]+"${legacy_paths[@]}"} ${legacy_backups[@]+"${legacy_backups[@]}"} || true
+        revert_ssh_hardening_dropin "$backup" ${legacy_pairs[@]+"${legacy_pairs[@]}"} || true
         exit 1
     fi
 
@@ -3238,7 +3626,7 @@ configure_ssh_hardening() {
 
     if ! restart_ssh_service; then
         error "Failed to restart the SSH service with the new configuration (port ${SSH_PORT}); the port may be in use"
-        revert_ssh_hardening_dropin "$backup" ${legacy_paths[@]+"${legacy_paths[@]}"} ${legacy_backups[@]+"${legacy_backups[@]}"} || true
+        revert_ssh_hardening_dropin "$backup" ${legacy_pairs[@]+"${legacy_pairs[@]}"} || true
         if restart_ssh_service; then
             error "Previous SSH drop-in restored (${SSH_HARDENING_DROPIN}) and the SSH service is running again; the new settings are not applied"
         else
@@ -3247,7 +3635,16 @@ configure_ssh_hardening() {
         exit 1
     fi
 
-    rm -f "$backup" ${legacy_backups[@]+"${legacy_backups[@]}"}
+    if command -v ss >/dev/null 2>&1 &&
+        ! grep -Eq "[:.]${SSH_PORT}$" <<<"$(ss -H -ltn 2>/dev/null | awk '{ print $4 }' || true)"; then
+        error "SSH restarted but is not listening on port ${SSH_PORT}; reverting the SSH hardening drop-in"
+        revert_ssh_hardening_dropin "$backup" ${legacy_pairs[@]+"${legacy_pairs[@]}"} || true
+        restart_ssh_service || true
+        exit 1
+    fi
+    SSH_ROLLBACK_ACTIVE=true
+    SSH_ROLLBACK_BACKUP="$backup"
+    SSH_ROLLBACK_LEGACY_PAIRS=(${legacy_pairs[@]+"${legacy_pairs[@]}"})
     for legacy in ${legacy_paths[@]+"${legacy_paths[@]}"}; do
         log "Removed the drop-in of an earlier version: ${legacy}"
     done
@@ -3320,22 +3717,22 @@ configure_firewall() {
 
     if ! command -v nft >/dev/null 2>&1; then
         error "nft is not installed; install nftables and re-run the script"
-        exit 1
+        return 1
     fi
 
     conf_dir="$(dirname "$NFTABLES_CONF")"
     if ! install -d -m 0755 "$conf_dir"; then
         error "Could not create ${conf_dir}"
-        exit 1
+        return 1
     fi
     tmp_conf="$(mktemp "$conf_dir/.nftables-check.XXXXXX")" || {
         error "Could not allocate a temporary nftables configuration"
-        exit 1
+        return 1
     }
     if ! render_nftables_conf >"$tmp_conf"; then
         rm -f "$tmp_conf"
         error "Could not render the nftables configuration"
-        exit 1
+        return 1
     fi
 
     if ! output="$(nft -c -f "$tmp_conf" 2>&1)"; then
@@ -3344,19 +3741,19 @@ configure_firewall() {
         if [ -n "$output" ]; then
             printf '%s\n' "$output" | sed 's/^/    /' >&2
         fi
-        exit 1
+        return 1
     fi
 
     if [ -e "$NFTABLES_CONF" ]; then
         backup="$(mktemp)" || {
             rm -f "$tmp_conf"
             error "Could not allocate a backup for ${NFTABLES_CONF}"
-            exit 1
+            return 1
         }
         if ! cp -p "$NFTABLES_CONF" "$backup"; then
             rm -f "$tmp_conf" "$backup"
             error "Could not back up ${NFTABLES_CONF}"
-            exit 1
+            return 1
         fi
     fi
 
@@ -3364,7 +3761,7 @@ configure_firewall() {
     if ! mv -f "$tmp_conf" "$NFTABLES_CONF"; then
         rm -f "$tmp_conf" ${backup:+"$backup"}
         error "Could not write ${NFTABLES_CONF}"
-        exit 1
+        return 1
     fi
 
     if ! output="$(nft -f "$NFTABLES_CONF" 2>&1)"; then
@@ -3388,7 +3785,7 @@ configure_firewall() {
             rm -f "$NFTABLES_CONF"
             warn "Removed the failed ${NFTABLES_CONF}; no previous nftables configuration existed"
         fi
-        exit "$status"
+        return "$status"
     fi
     rm -f "$backup"
 
@@ -3534,6 +3931,7 @@ optimize_run_steps() {
 
     require_supported_debian_release
     validate_target_user
+    preflight_system_checks
     confirm_execution
     warn_if_login_user_not_target_user
 
@@ -3556,8 +3954,13 @@ optimize_run_steps() {
     if $INSTALL_JOURNALD_LIMIT; then
         configure_journald_limit
     fi
+    validate_firewall_candidate
     configure_ssh_hardening
-    configure_firewall
+    if ! configure_firewall; then
+        rollback_ssh_hardening_after_firewall_failure || true
+        exit 1
+    fi
+    commit_ssh_hardening_rollback
     if $INSTALL_DOCKER; then
         report_docker_published_ports
     fi

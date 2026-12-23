@@ -21,6 +21,10 @@ source "$SCRIPT_ROOT/optimize_vps_universal.sh"
 LOG_FILE=""
 unset SUDO_USER SSH_CONNECTION SSH_CLIENT || true
 common_systemd_running() { return 1; }
+ssh-keygen() {
+    [ "$1" = "-l" ] && [ "$2" = "-f" ] || return 2
+    grep -Eq "^ssh-ed25519 .+" "$3"
+}
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 EVENTS="$T/events"
@@ -52,6 +56,12 @@ run_case() {
     SCRIPT_ROOT="$ROOT_DIR" bash -c "$CASE_HEADER"$'\n'"$1"$'\ntrue'
 }
 
+# Runs a case as uid 0 in an unprivileged user namespace when the kernel allows it. Used only
+# to verify the root guard; optimize_run_steps is always stubbed in such cases.
+run_root_case() {
+    SCRIPT_ROOT="$ROOT_DIR" unshare -r bash -c "$CASE_HEADER"$'\n'"$1"$'\ntrue'
+}
+
 # --- helpers, arguments and profiles --------------------------------------
 
 test_release_and_validation_helpers() {
@@ -60,10 +70,12 @@ test_release_and_validation_helpers() {
         ! validate_port 0 || die "port 0 must be rejected"
         ! validate_port 70000 || die "port > 65535 must be rejected"
         ! validate_port invalid || die "non-numeric port must be rejected"
+        ! validate_port 022 || die "leading-zero port must be rejected"
 
         validate_swap_size_gb 1 && validate_swap_size_gb 2 && validate_swap_size_gb 16
         ! validate_swap_size_gb 0 || die "zero swap size must be rejected"
         ! validate_swap_size_gb nope || die "non-numeric swap size must be rejected"
+        ! validate_swap_size_gb 99999999999999999999 || die "oversized swap must be rejected"
 
         validate_qdisc fq && validate_qdisc fq_codel
         ! validate_qdisc pfifo || die "unknown qdisc must be rejected"
@@ -245,6 +257,11 @@ test_parse_args_rejects_invalid_input() {
         assert_failed "empty --user must fail"
         assert_out "--user requires a value" "empty user value"
 
+        run_status parse_args --user ops --ssh-public-key "not-a-key"
+        assert_failed "invalid --ssh-public-key must fail"
+        printf "%s\n" "# comment only" > "$T/empty.pub"
+        run_status parse_args --user ops --ssh-public-key-file "$T/empty.pub"
+        assert_failed "key file without a valid key must fail"
         run_status parse_args --user ops --ssh-public-key-file "$key_file"
         assert_rc 0 "existing key file must be accepted"
 
@@ -493,6 +510,33 @@ test_create_user_existing_and_new_branches() {
     '
 }
 
+test_validate_target_user_rejects_system_accounts() {
+    run_case '
+        CREATE_USER=false
+        id() { return 0; }
+        getent() {
+            case "$1:$2" in
+                passwd:root) printf "root:x:0:0:root:/root:/bin/bash\n" ;;
+                passwd:nobody) printf "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n" ;;
+                *) return 1 ;;
+            esac
+        }
+        TARGET_USER=root
+        run_status validate_target_user
+        assert_failed "root target must be rejected"
+        assert_out "system account" "root target message"
+        TARGET_USER=nobody
+        run_status validate_target_user
+        assert_failed "nobody target must be rejected"
+        assert_out "system account" "nobody target message"
+        TARGET_USER=nologinuser
+        getent() { printf "nologinuser:x:1001:1001::/home/nologinuser:/usr/sbin/nologin\n"; }
+        run_status validate_target_user
+        assert_failed "non-login shell target must be rejected"
+        assert_out "non-login shell" "nologin target message"
+    '
+}
+
 test_target_user_privileges() {
     run_case '
         TARGET_USER=ops
@@ -521,6 +565,7 @@ test_base_packages_locales_time_and_updates() {
         common_apt_update() { event "apt-update $1"; }
         common_apt_get() { event "apt-get $*"; }
         common_safe_install() { event "safe_install $*"; }
+        common_packages_installed() { return 0; }
         install_base_packages >/dev/null
         assert_event "apt-update initial package refresh"
         assert_event "apt-get upgrade -y"
@@ -533,6 +578,12 @@ test_base_packages_locales_time_and_updates() {
         if grep "^safe_install " "$EVENTS" | grep -Eq "(^| )(ufw|iptables)( |$)"; then
             die "base packages must not include UFW or iptables"
         fi
+
+        common_packages_installed() { return 1; }
+        run_status install_base_packages
+        assert_failed "missing base packages must fail"
+        assert_out "Base packages are missing" "missing base package error"
+        common_packages_installed() { return 0; }
 
         : > "$EVENTS"
         common_safe_install() { event "safe_install $*"; }
@@ -555,7 +606,7 @@ test_base_packages_locales_time_and_updates() {
         common_systemd_running() { return 1; }
         run_status configure_unattended_upgrades
         assert_rc 0 "configure_unattended_upgrades"
-        grep -Fq "\${distro_id}:\${distro_codename}-security" "$UNATTENDED_UPGRADES_CONF" || die "unattended-upgrades must keep security origins"
+        grep -Fq "\"origin=Debian,codename=\${distro_codename}-security,label=Debian-Security\";" "$UNATTENDED_UPGRADES_CONF" || die "unattended-upgrades must keep Debian security origins"
         ! grep -Eq "ESMApps|ESM:" "$UNATTENDED_UPGRADES_CONF" || die "unattended-upgrades must not include Ubuntu ESM"
         grep -Fq "APT::Periodic::Unattended-Upgrade \"1\";" "$AUTO_UPGRADES_CONF" || die "periodic auto-upgrades missing"
         [ "$(stat -c %a "$UNATTENDED_UPGRADES_CONF")" = 644 ] || die "unattended-upgrades mode must be 644"
@@ -589,6 +640,8 @@ test_fail2ban_jail_is_backed_up_before_overwrite() {
         assert_rc 0 "first configure_fail2ban"
         grep -Fxq "port = 2222" "$FAIL2BAN_JAIL_FILE" || die "jail lacks the SSH port"
         grep -Fxq "backend = systemd" "$FAIL2BAN_JAIL_FILE" || die "jail lacks the systemd backend"
+        grep -Fxq "banaction = nftables-multiport" "$FAIL2BAN_JAIL_FILE" || die "jail must use nftables banaction"
+        grep -Fxq "banaction_allports = nftables-allports" "$FAIL2BAN_JAIL_FILE" || die "jail must use nftables allports banaction"
         [ "$(backups)" = 0 ] || die "a fresh install must not create a backup"
 
         touch -d "2001-01-01" "$FAIL2BAN_JAIL_FILE"
@@ -838,6 +891,8 @@ test_docker_repository_and_packages() {
         common_systemd_running() { return 1; }
         groupadd() { event "groupadd $*"; }
         ensure_target_user_privileges() { event ensure_target_user_privileges; }
+        dpkg-query() { printf "install ok installed\n"; }
+        docker() { :; }
 
         run_status install_docker_ce
         assert_rc 0 "install_docker_ce"
@@ -859,6 +914,14 @@ test_docker_repository_and_packages() {
         [ ! -e "$DOCKER_SOURCES_FILE" ] || die "a refused key must not add the Docker repository"
         assert_no_event_matches "^apt-update"
         assert_no_event_matches "^safe_install"
+
+        # apt-get reported success, but a package is not installed.
+        KEY_FAILS=""
+        dpkg-query() { printf "deinstall ok config-files\n"; }
+        run_status install_docker_ce
+        assert_rc 1 "install_docker_ce must verify installed packages"
+        assert_out "Docker CE packages are not installed" "missing Docker package error"
+        assert_no_event_matches "^groupadd"
     '
 }
 
@@ -998,7 +1061,7 @@ test_configure_sysctl_modules_and_tproxy() {
 
         run_status configure_sysctl
         assert_rc 0 "configure_sysctl"
-        for module in tcp_bbr tun wireguard; do
+        for module in tcp_bbr tun wireguard nf_conntrack; do
             grep -Fxq "$module" "$MODULES_LOAD_FILE" || die "modules-load file lacks: $module"
             assert_event "modprobe $module"
         done
@@ -1007,11 +1070,93 @@ test_configure_sysctl_modules_and_tproxy() {
         assert_event "sysctl -e -p $SYSCTL_CONF_FILE"
 
         : > "$EVENTS"
+        sysctl() { return 1; }
+        run_status configure_sysctl
+        assert_rc 0 "configure_sysctl must warn when sysctl fails"
+        assert_out "reported errors" "sysctl failure warning"
+        assert_no_out "Sysctl baseline applied" "no success log when sysctl fails"
+
+        : > "$EVENTS"
         ENABLE_TPROXY=true
         run_status configure_sysctl
         assert_rc 0 "configure_sysctl with tproxy"
         grep -Fxq "nft_tproxy" "$MODULES_LOAD_FILE" || die "--tproxy must add nft_tproxy"
         assert_event "modprobe nft_tproxy"
+    '
+}
+
+test_preflight_and_firewall_candidate() {
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 1; }
+        sshd() { printf "port 22\n"; }
+        SSH_PORT=2222
+        run_status preflight_system_checks
+        assert_failed "non-systemd port change must fail preflight"
+        assert_out "systemd is not available" "non-systemd preflight message"
+        [ ! -s "$EVENTS" ] || die "preflight must not run steps: $(event_log)"
+
+        SSH_PORT=22
+        run_status preflight_system_checks
+        assert_rc 0 "same port without systemd must pass preflight"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        systemctl() { return 1; }
+        sshd() { return 1; }
+        SSH_PORT=2222
+        run_status preflight_system_checks
+        assert_failed "a failed sshd -T must stop preflight"
+        assert_out "sshd -T failed" "preflight sshd failure message"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        systemctl() {
+            event "systemctl $*"
+            case "$*" in
+                *is-active*ssh.socket*) return 1 ;;
+                *is-enabled*ssh.socket*) return 0 ;;
+                *) return 0 ;;
+            esac
+        }
+        run_status preflight_system_checks
+        assert_failed "ssh.socket activation must block port change"
+        assert_out "ssh.socket is active or enabled" "ssh.socket refusal message"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        systemctl() { return 1; }
+        sshd() { printf "listenaddress 0.0.0.0:22\n"; }
+        run_status preflight_system_checks
+        assert_failed "explicit ListenAddress on another port must block port change"
+        assert_out "ListenAddress sets another port" "ListenAddress refusal message"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        systemctl() { return 1; }
+        sshd() { printf "listenaddress 0.0.0.0:2222\n"; }
+        run_status preflight_system_checks
+        assert_rc 0 "ListenAddress matching the new port must pass"
+    '
+    run_case '
+        NFTABLES_CONF="$T/etc/nftables.conf"
+        mkdir -p "$T/etc"
+        nft() { event "nft $*"; [ ! -e "$T/nft_fail" ] || return 1; }
+        run_status validate_firewall_candidate
+        assert_rc 0 "valid firewall candidate"
+        [ -z "$(find "$T/etc" -name ".nftables-precheck.*" -print -quit)" ] || die "precheck temp file must be removed"
+        : > "$T/nft_fail"
+        run_status validate_firewall_candidate
+        assert_failed "invalid firewall candidate must stop before SSH"
+        assert_out "SSH was not changed" "precheck failure message"
+        [ -z "$(find "$T/etc" -name ".nftables-precheck.*" -print -quit)" ] || die "failed precheck temp file must be removed"
     '
 }
 
@@ -1186,9 +1331,16 @@ SSH_CASE_SETUP='
                 if [ -e "$T/sshd_unit_fails" ]; then printf "Unit sshd.service not found\n" >&2; return 1; fi ;;
         esac
     }
+    ss() {
+        if [ -e "$T/ss_listener_fails" ]; then
+            printf "LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n" "${CURRENT_SSH_PORT:-22}"
+        else
+            printf "LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n" "${SSH_PORT:-2222}"
+        fi
+    }
     reset_ssh_case() {
         rm -rf "$T/sshd_config.d" "$T"/sshd_test_fails "$T"/sshd_dump_fails "$T"/no_systemd \
-            "$T"/ssh_unit_fails "$T"/sshd_unit_fails "$T"/units_fail_on_new_port
+            "$T"/ssh_unit_fails "$T"/sshd_unit_fails "$T"/units_fail_on_new_port "$T"/ss_listener_fails
         mkdir -p "$T/sshd_config.d"
         CURRENT_SSH_PORT=22
         : > "$EVENTS"
@@ -1306,6 +1458,16 @@ test_ssh_hardening_failures_rollback_restart() {
         assert_out "$SSH_HARDENING_DROPIN" "message must name the drop-in path"
         assert_out "running again" "successful rollback must be reported"
 
+        # Restart succeeds but no listener appeared on the new port: revert and restart again.
+        reset_ssh_case
+        write_previous_dropin
+        : > "$T/ss_listener_fails"
+        run_status configure_ssh_hardening
+        assert_failed "missing SSH listener must stop the script"
+        assert_out "not listening on port 2222" "listener failure must be reported"
+        [ "$(cat "$SSH_HARDENING_DROPIN")" = "# previous valid drop-in" ] || die "previous drop-in must be restored when no listener appears"
+        [ "$(grep -Fxc "systemctl restart ssh.service" "$EVENTS")" = 2 ] || die "SSH must be restarted after reverting a missing listener: $(event_log)"
+
         # Both units fail on the rollback: path and console hint are shown.
         reset_ssh_case
         write_previous_dropin
@@ -1318,6 +1480,31 @@ test_ssh_hardening_failures_rollback_restart() {
         assert_out "Unit sshd.service not found" "second attempt output"
         assert_out "still does not start" "unrecoverable failure message"
         assert_out "$SSH_HARDENING_DROPIN" "message must name the drop-in path"
+    '
+}
+
+test_ssh_hardening_firewall_rollback() {
+    run_case "$SSH_CASE_SETUP"'
+        reset_ssh_case
+        write_previous_dropin
+        configure_ssh_hardening > "$T/out" 2>&1 || die "initial SSH hardening failed: $(cat "$T/out")"
+        [ "$SSH_ROLLBACK_ACTIVE" = true ] || die "SSH rollback state must stay active until firewall succeeds"
+        [ -n "$SSH_ROLLBACK_BACKUP" ] && [ -f "$SSH_ROLLBACK_BACKUP" ] || die "SSH backup must stay until firewall succeeds"
+        rollback_ssh_hardening_after_firewall_failure > "$T/out" 2>&1 || die "SSH rollback after firewall failure: $(cat "$T/out")"
+        [ "$(cat "$SSH_HARDENING_DROPIN")" = "# previous valid drop-in" ] || die "previous SSH drop-in must be restored"
+        [ "$(grep -Fxc "systemctl restart ssh.service" "$EVENTS")" = 2 ] || die "SSH must be restarted after rollback: $(event_log)"
+        assert_out "Firewall configuration failed after SSH restart" "firewall rollback message"
+        assert_out "Previous SSH drop-in restored" "restored SSH message"
+        [ "$SSH_ROLLBACK_ACTIVE" = false ] || die "SSH rollback state must be cleared"
+
+        reset_ssh_case
+        write_previous_dropin
+        configure_ssh_hardening > "$T/out" 2>&1 || die "second SSH hardening failed: $(cat "$T/out")"
+        backup="$SSH_ROLLBACK_BACKUP"
+        commit_ssh_hardening_rollback
+        [ "$SSH_ROLLBACK_ACTIVE" = false ] || die "commit must clear SSH rollback state"
+        [ ! -e "$backup" ] || die "commit must remove the SSH backup"
+        grep -Fq "PermitRootLogin no" "$SSH_HARDENING_DROPIN" || die "commit must keep the new drop-in"
     '
 }
 
@@ -1434,12 +1621,12 @@ test_main_step_order_and_options() {
     run_case '
         reset_steps() {
             : > "$EVENTS"
-            for step in require_supported_debian_release validate_target_user confirm_execution \
-                warn_if_login_user_not_target_user install_base_packages configure_locales \
+            for step in require_supported_debian_release validate_target_user preflight_system_checks \
+                confirm_execution warn_if_login_user_not_target_user install_base_packages configure_locales \
                 install_backports_kernel create_target_user_if_needed ensure_target_user_privileges \
                 configure_time_sync configure_terminal configure_unattended_upgrades configure_swap install_docker_ce \
-                configure_sysctl configure_fail2ban configure_journald_limit configure_ssh_hardening \
-                configure_firewall report_docker_published_ports print_summary; do
+                configure_sysctl configure_fail2ban configure_journald_limit validate_firewall_candidate \
+                configure_ssh_hardening configure_firewall report_docker_published_ports print_summary; do
                 eval "$step() { event $step; }"
             done
             TARGET_USER=ops
@@ -1458,6 +1645,7 @@ test_main_step_order_and_options() {
         assert_before confirm_execution warn_if_login_user_not_target_user
         assert_before warn_if_login_user_not_target_user install_base_packages
         assert_before create_target_user_if_needed configure_ssh_hardening
+        assert_before validate_firewall_candidate configure_ssh_hardening
         assert_before configure_ssh_hardening configure_firewall
         assert_before configure_firewall print_summary
         assert_event install_base_packages
@@ -1490,16 +1678,59 @@ test_main_step_order_and_options() {
         assert_failed "missing target user must fail before steps"
         assert_out "--user" "missing target user message"
     '
+    run_case '
+        for step in require_supported_debian_release validate_target_user preflight_system_checks \
+            confirm_execution warn_if_login_user_not_target_user install_base_packages configure_locales \
+            install_backports_kernel create_target_user_if_needed ensure_target_user_privileges \
+            configure_time_sync configure_terminal configure_unattended_upgrades configure_swap install_docker_ce \
+            configure_sysctl configure_fail2ban configure_journald_limit validate_firewall_candidate \
+            configure_ssh_hardening report_docker_published_ports print_summary commit_ssh_hardening_rollback; do
+            eval "$step() { event $step; }"
+        done
+        configure_firewall() { event configure_firewall; return 1; }
+        rollback_ssh_hardening_after_firewall_failure() { event rollback_ssh_hardening; return 0; }
+        SSH_PORT=22
+        TARGET_USER=ops
+        INSTALL_DOCKER=false
+        INSTALL_JOURNALD_LIMIT=false
+        SKIP_SWAP=false
+        FORWARD=false
+        ALLOW_TCP=(); ALLOW_UDP=(); ALLOW_ESP=false; PROFILES=()
+        run_status optimize_run_steps
+        assert_failed "firewall failure must stop the run"
+        assert_event configure_firewall
+        assert_event rollback_ssh_hardening
+        assert_no_event commit_ssh_hardening_rollback
+        assert_no_event print_summary
+    '
 }
 
 test_non_root_guard_and_script_shape() {
     run_case '
+        optimize_run_steps() { event "unexpected optimize_run_steps"; return 99; }
         run_status optimize_main --user ops --yes
         assert_rc 1 "non-root optimize_main must exit 1"
         assert_out "This script must be run as root (use sudo)" "root guard message"
+        [ ! -s "$EVENTS" ] || die "non-root optimize_main must not call steps: $(event_log)"
         tail -n 1 "$SCRIPT_ROOT/optimize_vps_universal.sh" | grep -qxF "optimize_main \"\$@\"" || die "script must end with optimize_main call"
         grep -Fxq "set -Eeuo pipefail" "$SCRIPT_ROOT/optimize_vps_universal.sh" || die "script must use set -Eeuo pipefail"
         grep -Fq "LOG_FILE=\"/var/log/vps_universal_optimization.log\"" "$SCRIPT_ROOT/optimize_vps_universal.sh" || die "log path changed"
+    '
+}
+
+test_root_main_calls_only_the_steps_stub() {
+    if ! command -v unshare >/dev/null 2>&1 || ! unshare -r true 2>/dev/null; then
+        [ -z "${CI:-}" ] || fail "unprivileged user namespaces are required for the root-guard test in CI"
+        printf 'SKIP: unprivileged user namespaces are unavailable, root guard path not simulated\n' >&2
+        return 0
+    fi
+    run_root_case '
+        optimize_run_steps() { event "optimize_run_steps"; return 99; }
+        run_status optimize_main --user ops --yes
+        assert_rc 99 "root optimize_main must call only the stubbed steps"
+        assert_event "optimize_run_steps"
+        [ "$(wc -l < "$EVENTS")" = 1 ] || die "root optimize_main must not run real steps: $(event_log)"
+        assert_no_event_matches "^(safe_install|apt-get|systemctl|configure_)"
     '
 }
 
@@ -1549,6 +1780,7 @@ main() {
     test_target_user_resolution_and_warning
     test_existing_user_requires_authorized_keys
     test_create_user_existing_and_new_branches
+    test_validate_target_user_rejects_system_accounts
     test_target_user_privileges
     test_base_packages_locales_time_and_updates
     test_fail2ban_jail_is_backed_up_before_overwrite
@@ -1558,15 +1790,18 @@ main() {
     test_backports_kernel_comes_from_backports
     test_sysctl_tiers_and_forwarding
     test_configure_sysctl_modules_and_tproxy
+    test_preflight_and_firewall_candidate
     test_firewall_rendering_rules
     test_configure_firewall_check_backup_and_rollback
     test_ssh_hardening_content_and_restart
     test_ssh_hardening_failures_rollback_restart
+    test_ssh_hardening_firewall_rollback
     test_ssh_hardening_removes_legacy_amnezia_dropins
     test_product_paths_default_to_system_locations
     test_configure_terminal_opt_in
     test_main_step_order_and_options
     test_non_root_guard_and_script_shape
+    test_root_main_calls_only_the_steps_stub
     test_script_stays_minimal
     test_docs_are_wired
     printf 'PASS: %s\n' "$(basename "$0")"

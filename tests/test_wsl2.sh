@@ -130,8 +130,6 @@ set | grep -c \"^_wsl2_agent\" || true; echo REACHED" > "$T/out" 2> "$T/stderr" 
 SNIPPET_SHELLS="sh"
 if command -v dash >/dev/null 2>&1; then
     SNIPPET_SHELLS="sh dash"
-else
-    printf "SKIP: dash not installed, the snippet runs under sh only\n" >&2
 fi
 SANDBOX_EOF
 
@@ -171,15 +169,18 @@ test_snippet_checks_the_socket_directory() {
         mkdir -m 755 "$T/run755"
         ln -s "$T/run" "$T/runlink"
         for SNIPPET_SH in $SNIPPET_SHELLS; do
-            # XDG_RUNTIME_DIR is used as it is (systemd gives it mode 700 itself).
-            sock="$(run_snippet 2 XDG_RUNTIME_DIR="$T/run755")"
-            [ "$sock" = "$T/run755/ssh-agent.sock" ] || die "[$SNIPPET_SH] XDG_RUNTIME_DIR must be used when set, got: $sock"
-            grep -q "^ssh-agent -a $T/run755/" "$T/calls" || die "the agent must start in XDG_RUNTIME_DIR: $(cat "$T/calls")"
+            # XDG_RUNTIME_DIR with mode 700 is used (the systemd runtime directory has mode 700).
+            sock="$(run_snippet 2 XDG_RUNTIME_DIR="$T/run")"
+            [ "$sock" = "$T/run/ssh-agent.sock" ] || die "[$SNIPPET_SH] XDG_RUNTIME_DIR mode 700 must be used, got: $sock"
+            grep -q "^ssh-agent -a $T/run/" "$T/calls" || die "[$SNIPPET_SH] the agent must start in XDG_RUNTIME_DIR: $(cat "$T/calls")"
 
-            # A link or a directory of another user: nothing is started, nothing is exported.
+            # A 755 XDG_RUNTIME_DIR, a link or a directory of another user: nothing is started or exported.
+            sock="$(run_snippet 2 XDG_RUNTIME_DIR="$T/run755")"
+            [ "$sock" = unset ] || die "[$SNIPPET_SH] a 755 XDG_RUNTIME_DIR must not be used, got: $sock"
+            [ ! -s "$T/calls" ] || die "[$SNIPPET_SH] nothing may run for a 755 XDG_RUNTIME_DIR: $(cat "$T/calls")"
             sock="$(run_snippet 2 XDG_RUNTIME_DIR="$T/runlink")"
             [ "$sock" = unset ] || die "[$SNIPPET_SH] a linked directory must not be used, got: $sock"
-            [ ! -s "$T/calls" ] || die "nothing may run for a linked directory: $(cat "$T/calls")"
+            [ ! -s "$T/calls" ] || die "[$SNIPPET_SH] nothing may run for a linked directory: $(cat "$T/calls")"
             printf "#!/usr/bin/env bash\n[ \"\$1\" = -c ] && [ \"\$2\" = %%u ] && { echo 0; exit 0; }\nexec /usr/bin/stat \"\$@\"\n" > "$T/bin/stat"
             chmod 755 "$T/bin/stat"
             sock="$(run_snippet 2)"
@@ -189,6 +190,7 @@ test_snippet_checks_the_socket_directory() {
 
             # Without XDG_RUNTIME_DIR: /tmp/ssh-agent-<uid>, created with mode 700 and used only with it.
             if [ "$TMP_AGENT_DIR_FREE" != 1 ]; then
+                [ -z "${CI:-}" ] || die "$TMP_AGENT_DIR exists, the /tmp fallback check cannot be skipped in CI"
                 printf "SKIP: %s exists, the /tmp fallback is not checked\n" "$TMP_AGENT_DIR" >&2
                 continue
             fi
@@ -336,6 +338,95 @@ test_wsl_conf_backup_keeps_every_copy() {
     '
 }
 
+test_wsl_conf_merge_preserves_custom_sections() {
+    run_case '
+        mkdir -p "$T/etc"
+        printf "[boot]\nsystemd=false\ncustom=1\n[user]\ndefault=old\n[network]\nhostname=myhost\n[extra]\nkey=value\n" > "$WSL_CONF_FILE"
+        write_wsl_conf_merged "" || die "wsl.conf merge failed"
+        grep -Fxq "systemd=true" "$WSL_CONF_FILE" || die "systemd must be forced true"
+        ! grep -Fxq "systemd=false" "$WSL_CONF_FILE" || die "old systemd value must be replaced"
+        grep -Fxq "custom=1" "$WSL_CONF_FILE" || die "custom boot key must stay"
+        grep -Fxq "default=old" "$WSL_CONF_FILE" || die "existing default user must stay"
+        grep -Fxq "hostname=myhost" "$WSL_CONF_FILE" || die "custom network key must stay"
+        grep -Fxq "[extra]" "$WSL_CONF_FILE" || die "custom section must stay"
+        grep -Fxq "key=value" "$WSL_CONF_FILE" || die "custom section key must stay"
+        write_wsl_conf_merged newuser || die "second wsl.conf merge failed"
+        grep -Fxq "default=newuser" "$WSL_CONF_FILE" || die "new default user must replace old"
+        grep -Fxq "custom=1" "$WSL_CONF_FILE" || die "custom key must survive rewrite"
+        grep -Fxq "key=value" "$WSL_CONF_FILE" || die "custom section must survive rewrite"
+    '
+}
+
+test_docker_daemon_json_merge_and_backup() {
+    run_case '
+        DOCKER_DAEMON_JSON="$T/etc/docker/daemon.json"
+        mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")"
+        cat > "$DOCKER_DAEMON_JSON" <<JSON
+{"data-root":"/mnt/docker","log-opts":{"compress":"true"},"features":{"containerd-snapshotter":true},"runtimes":{"nvidia":{"path":"nvidia-container-runtime"}}}
+JSON
+        cp "$DOCKER_DAEMON_JSON" "$T/daemon.orig"
+        write_docker_daemon_json || die "daemon.json merge failed"
+        python3 - "$DOCKER_DAEMON_JSON" <<PY2 || die "merged daemon.json lacks preserved keys"
+import json, sys
+with open(sys.argv[1]) as f: d=json.load(f)
+assert d["data-root"] == "/mnt/docker"
+assert d["log-driver"] == "json-file"
+assert d["log-opts"]["max-size"] == "10m" and d["log-opts"]["max-file"] == "3"
+assert d["log-opts"]["compress"] == "true"
+assert d["features"]["buildkit"] is True and d["features"]["containerd-snapshotter"] is True
+assert d["runtimes"]["nvidia"]["path"] == "nvidia-container-runtime"
+PY2
+        [ "$(find "$T/etc/docker" -name "daemon.json.backup.*" | wc -l)" = 1 ] || die "changed daemon.json must get a backup"
+        cmp -s "$T/daemon.orig" "$(find "$T/etc/docker" -name "daemon.json.backup.*" | head -n 1)" || die "backup must hold original daemon.json"
+        write_docker_daemon_json || die "second daemon.json merge failed"
+        [ "$(find "$T/etc/docker" -name "daemon.json.backup.*" | wc -l)" = 1 ] || die "identical daemon.json must not create another backup"
+    '
+    run_case '
+        DOCKER_DAEMON_JSON="$T/etc/docker/daemon.json"
+        mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")"
+        printf "{bad json" > "$DOCKER_DAEMON_JSON"
+        cp "$DOCKER_DAEMON_JSON" "$T/daemon.orig"
+        write_docker_daemon_json || die "invalid existing daemon.json must be backed up and replaced"
+        python3 - "$DOCKER_DAEMON_JSON" <<PY2 || die "replacement daemon.json is invalid"
+import json, sys
+with open(sys.argv[1]) as f: d=json.load(f)
+assert d["log-driver"] == "json-file" and d["features"]["buildkit"] is True
+PY2
+        [ "$(find "$T/etc/docker" -name "daemon.json.backup.*" | wc -l)" = 1 ] || die "invalid daemon.json must be backed up"
+        cmp -s "$T/daemon.orig" "$(find "$T/etc/docker" -name "daemon.json.backup.*" | head -n 1)" || die "backup must hold invalid original"
+    '
+    run_case '
+        DOCKER_DAEMON_JSON="$T/etc/docker/daemon.json"
+        mkdir -p "$(dirname "$DOCKER_DAEMON_JSON")"
+        printf "{"data-root":"/mnt/docker"}" > "$DOCKER_DAEMON_JSON"
+        cp "$DOCKER_DAEMON_JSON" "$T/daemon.orig"
+        python3() { return 127; }
+        if write_docker_daemon_json >/dev/null 2>&1; then
+            die "existing daemon.json must not be overwritten without python3"
+        fi
+        cmp -s "$T/daemon.orig" "$DOCKER_DAEMON_JSON" || die "existing daemon.json must stay when merge is unavailable"
+    '
+}
+
+test_apt_config_backup_and_go_marker() {
+    run_case '
+        mkdir -p "$T/apt"
+        file="$T/apt/50unattended-upgrades"
+        printf "old-config\n" > "$file"
+        chmod 640 "$file"
+        renderer() { printf "new-config\n"; }
+        write_apt_config_with_backup "$file" renderer || die "config write failed"
+        [ "$(cat "$file")" = new-config ] || die "new config must be written"
+        [ "$(find "$T/apt" -name "50unattended-upgrades.backup.*" | wc -l)" = 1 ] || die "changed config must get a backup"
+        [ "$(cat "$(find "$T/apt" -name "50unattended-upgrades.backup.*" | head -n 1)")" = old-config ] || die "backup content wrong"
+        [ "$(stat -c %a "$(find "$T/apt" -name "50unattended-upgrades.backup.*" | head -n 1)")" = 640 ] || die "backup must preserve mode"
+        write_apt_config_with_backup "$file" renderer || die "second config write failed"
+        [ "$(find "$T/apt" -name "50unattended-upgrades.backup.*" | wc -l)" = 1 ] || die "identical config must not create another backup"
+    '
+    grep -Fq 'if ! grep -q "golang" "$bashrc_path"; then' "$ROOT_DIR/optimize_wsl2.sh" ||         fail "WSL Go block must check the real golang marker"
+    grep -Fq '# Go environment (golang' "$ROOT_DIR/optimize_wsl2.sh" ||         fail "WSL Go block must contain the golang marker"
+}
+
 main() {
     test_legacy_branches_removed
     test_profile_file_is_posix_and_readable
@@ -344,6 +435,9 @@ main() {
     test_legacy_block_cleanup
     test_legacy_block_cleanup_edge_cases
     test_wsl_conf_backup_keeps_every_copy
+    test_wsl_conf_merge_preserves_custom_sections
+    test_docker_daemon_json_merge_and_backup
+    test_apt_config_backup_and_go_marker
     printf 'test_wsl2.sh: OK\n'
 }
 

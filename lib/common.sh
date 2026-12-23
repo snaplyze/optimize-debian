@@ -41,6 +41,67 @@ common_validate_username() {
     return 0
 }
 
+# common_is_valid_ssh_public_key <line>: one authorized_keys key line of a supported type that
+# ssh-keygen can parse. Rejects multi-line input, options and known_hosts-style lines.
+common_is_valid_ssh_public_key() {
+    local key="${1:-}"
+    local key_file rc=0
+
+    case "$key" in
+        *$'\n'* | *$'\r'*) return 1 ;;
+        ssh-ed25519\ * | ssh-rsa\ * | ecdsa-sha2-nistp256\ * | ecdsa-sha2-nistp384\ * | ecdsa-sha2-nistp521\ * | \
+            sk-ssh-ed25519@openssh.com\ * | sk-ecdsa-sha2-nistp256@openssh.com\ *) ;;
+        *) return 1 ;;
+    esac
+    key_file="$(mktemp)" || return 1
+    printf '%s\n' "$key" > "$key_file"
+    ssh-keygen -l -f "$key_file" >/dev/null 2>&1 < /dev/null || rc=1
+    rm -f "$key_file"
+    return "$rc"
+}
+
+# common_validate_admin_account <username>: status for an existing account chosen as the key-only
+# SSH administrator: 0 suitable (UID >= 1000, not nobody, login shell), 1 account missing,
+# 2 root/system UID, 3 non-login shell.
+common_validate_admin_account() {
+    local username="${1:-}" entry uid shell
+
+    [ -n "$username" ] || return 2
+    entry="$(getent passwd "$username" 2>/dev/null || true)"
+    [ -n "$entry" ] || return 1
+    uid="$(cut -d: -f3 <<<"$entry")"
+    shell="$(cut -d: -f7 <<<"$entry")"
+    [[ "$uid" =~ ^[0-9]+$ ]] || return 2
+    if [ "$uid" -eq 0 ] || [ "$uid" -lt 1000 ] || [ "$uid" -eq 65534 ]; then
+        return 2
+    fi
+    case "${shell:-}" in
+        */nologin | */false) return 3 ;;
+    esac
+    return 0
+}
+
+# common_reject_symlink_path <path>: succeeds when <path> and its existing parent components
+# contain no symbolic links; root uses it before creating or replacing files in a user home.
+common_reject_symlink_path() {
+    local path="${1:-}" part prefix=""
+
+    [ -n "$path" ] || return 1
+    case "$path" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    local IFS='/'
+    for part in $path; do
+        [ -n "$part" ] || continue
+        prefix="$prefix/$part"
+        if [ -L "$prefix" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
 common_render_wsl_conf() {
     local default_user="${1:-}"
 
@@ -101,8 +162,8 @@ EOF
 
 common_render_debian_unattended_upgrades_conf() {
     cat <<'EOF'
-Unattended-Upgrade::Allowed-Origins {
-    "${distro_id}:${distro_codename}-security";
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
 };
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
 Unattended-Upgrade::MinimalSteps "true";
@@ -272,12 +333,15 @@ common_package_available() {
 # version that the release provides.
 common_package_installed_from() {
     local release="${1:-}"
-    local package version
+    local package line status version
     shift || true
 
     [ -n "$release" ] && [ $# -gt 0 ] || return 1
     for package in "$@"; do
-        version="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" || return 1
+        line="$(dpkg-query -W -f='${Status}\t${Version}' "$package" 2>/dev/null)" || return 1
+        status="${line%%$'\t'*}"
+        version="${line#*$'\t'}"
+        [ "$status" = "install ok installed" ] || return 1
         [ -n "$version" ] || return 1
         LC_ALL=C apt-cache madison "$package" 2>/dev/null | \
             awk -F'|' -v suite=" ${release}/" -v version="$version" \
@@ -365,6 +429,19 @@ common_safe_install() {
     if [ ${#available_packages[@]} -gt 0 ]; then
         log "Packages installed successfully${release:+ from $release}"
     fi
+}
+
+# common_packages_installed <package>...: succeeds when every package has the dpkg status
+# "install ok installed". Half-installed and config-files leftovers do not count.
+common_packages_installed() {
+    local package status
+
+    [ $# -gt 0 ] || return 1
+    for package in "$@"; do
+        status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || return 1
+        [ "$status" = "install ok installed" ] || return 1
+    done
+    return 0
 }
 
 # common_install_from_release <release> <package>...: installs the packages from the release and
@@ -565,6 +642,12 @@ common_temp_dir() {
 common_remove_temp_dirs() {
     local dir
 
+    if [ -n "${COMMON_GO_SWAP_PREFIX:-}" ] && [ -n "${COMMON_GO_SWAP_BACKUP:-}" ] &&
+        [ -e "$COMMON_GO_SWAP_BACKUP" ] && [ ! -e "$COMMON_GO_SWAP_PREFIX" ]; then
+        mv "$COMMON_GO_SWAP_BACKUP" "$COMMON_GO_SWAP_PREFIX" 2>/dev/null || true
+    fi
+    COMMON_GO_SWAP_PREFIX=""
+    COMMON_GO_SWAP_BACKUP=""
     for dir in ${COMMON_TEMP_DIRS[@]+"${COMMON_TEMP_DIRS[@]}"}; do
         [ ! -d "$dir" ] || rm -rf -- "$dir"
     done
@@ -600,8 +683,8 @@ common_download() {
 # sums. Returns 1 when <tool> has no pin for the architecture.
 common_pinned_download() {
     case "${1:-}:${2:-}" in
-        starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-x86_64-unknown-linux-gnu.tar.gz 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136 ;;
-        starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.0/starship-aarch64-unknown-linux-musl.tar.gz d29296faadd11db877086492dca0a3e8bb042ddaf9c3501323102a35ea20a499 ;;
+        starship:amd64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-unknown-linux-gnu.tar.gz 8bff47a7f67f38cd540eb2de91e7a9664b23653de6721484e248e86aa948a0b0 ;;
+        starship:arm64) printf '%s %s\n' https://github.com/starship/starship/releases/download/v1.28.1/starship-aarch64-unknown-linux-musl.tar.gz d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4 ;;
         fnm:amd64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-linux.zip 7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;;
         fnm:arm64) printf '%s %s\n' https://github.com/Schniz/fnm/releases/download/v1.39.0/fnm-arm64.zip 4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;;
         go:amd64) printf '%s %s\n' https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
@@ -636,7 +719,7 @@ common_fetch_verified() {
         error "Checksum mismatch for $url: expected $expected, got ${actual:-nothing}"
         return 1
     fi
-    if ! mv -f "$tmp_dir/download" "$dest"; then
+    if ! mv -fT "$tmp_dir/download" "$dest"; then
         rm -rf "$tmp_dir"
         error "Could not move the download of $url to $dest"
         return 1
@@ -679,20 +762,33 @@ common_fetch_pinned_binary() {
     fi
 }
 
-# common_install_starship: the Debian package when the release has one (Debian 13), otherwise
-# the pinned release binary in /usr/local/bin. Returns 1 when starship could not be installed.
+# common_install_starship: the pinned Starship release binary in /usr/local/bin. An existing
+# starship >= 1.28.1 is kept; older binaries (for example the Debian 13 package) are replaced.
+# Returns 1 when starship could not be installed.
 common_install_starship() {
-    local tmp_dir status=0
+    local bin="${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"
+    local tmp_dir install_dir tmp_bin current status=0
 
-    command -v starship >/dev/null 2>&1 && return 0
-    if common_package_available starship && common_safe_install starship && command -v starship >/dev/null 2>&1; then
-        return 0
+    if command -v starship >/dev/null 2>&1; then
+        current="$(starship --version 2>/dev/null | awk 'NR == 1 { print $2 }')"
+        if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "1.28.1" | sort -V | head -n 1)" = "1.28.1" ]; then
+            return 0
+        fi
     fi
-
     common_temp_dir tmp_dir || return 1
-    if ! common_fetch_pinned_binary starship "$tmp_dir" ||
-        ! install -m 755 "$tmp_dir/starship" "${COMMON_STARSHIP_BIN:-/usr/local/bin/starship}"; then
-        status=1
+    if ! common_fetch_pinned_binary starship "$tmp_dir"; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+    install_dir="$(dirname "$bin")"
+    if ! install -d -m 0755 "$install_dir" ||
+        ! tmp_bin="$(mktemp "$install_dir/.starship.XXXXXX")" ||
+        ! install -m 755 "$tmp_dir/starship" "$tmp_bin" ||
+        ! mv -fT "$tmp_bin" "$bin"; then
+        [ -z "${tmp_bin:-}" ] || rm -f "$tmp_bin"
+        rm -rf "$tmp_dir"
+        error "Could not install the pinned Starship release"
+        return 1
     fi
     rm -rf "$tmp_dir"
     return "$status"
@@ -702,9 +798,10 @@ common_install_starship() {
 # (all weights) into <dir> (/usr/local/share/fonts/JetBrainsMonoNerd) and refreshes the font cache.
 common_install_nerd_font() {
     local dest="${1:-${COMMON_NERD_FONT_DIR:-/usr/local/share/fonts/JetBrainsMonoNerd}}"
-    local tmp_dir font font_list status=0
+    local tmp_dir font font_list status=0 marker
 
-    if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ]; then
+    marker="$dest/.optimize-debian-nerd-font-3.5.1"
+    if [ -f "$dest/JetBrainsMonoNerdFontMono-Regular.ttf" ] && [ -f "$marker" ]; then
         return 0
     fi
     font_list="$(fc-list 2>/dev/null || true)"
@@ -737,7 +834,7 @@ common_install_nerd_font() {
         fi
     done < <(find "$tmp_dir/fonts" -maxdepth 1 -type f -name '*.ttf' -print0)
     rm -rf "$tmp_dir"
-    if [ "$status" -ne 0 ]; then
+    if [ "$status" -ne 0 ] || ! printf '%s\n' '3.5.1' > "$marker"; then
         error "Could not install the JetBrainsMono Nerd Font into $dest"
         return 1
     fi
@@ -802,12 +899,26 @@ common_install_apt_key() {
         *.asc) cp "$tmp_dir/key" "$tmp_dir/keyring" || status=1 ;;
         *) GNUPGHOME="$tmp_dir/gnupg" gpg --batch --yes --dearmor -o "$tmp_dir/keyring" "$tmp_dir/key" || status=1 ;;
     esac
-    if [ "$status" -ne 0 ] || ! install -m 644 "$tmp_dir/keyring" "$keyring"; then
-        rm -rf "$tmp_dir"
+    local keyring_dir keyring_tmp=""
+    keyring_dir="$(dirname "$keyring")"
+    if [ "$status" -eq 0 ] && ! install -d -m 0755 "$keyring_dir"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! keyring_tmp="$(mktemp "$keyring_dir/.$(basename "$keyring").XXXXXX")"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! install -m 644 "$tmp_dir/keyring" "$keyring_tmp"; then
+        status=1
+    fi
+    if [ "$status" -eq 0 ] && ! mv -fT "$keyring_tmp" "$keyring"; then
+        status=1
+    fi
+    [ -z "$keyring_tmp" ] || rm -f "$keyring_tmp"
+    rm -rf "$tmp_dir"
+    if [ "$status" -ne 0 ]; then
         error "Could not write the APT key $keyring"
         return 1
     fi
-    rm -rf "$tmp_dir"
 }
 
 # common_install_go [prefix]: the pinned Go release in <prefix>/go (/usr/local/go). It is
@@ -824,10 +935,16 @@ common_install_go() {
         error "Could not download and unpack the pinned Go release"
         return 1
     fi
-    if [ -e "$prefix/go" ] && ! mv "$prefix/go" "$work_dir/go.previous"; then
-        rm -rf "$work_dir"
-        error "Could not move the installed Go in $prefix/go aside"
-        return 1
+    if [ -e "$prefix/go" ]; then
+        COMMON_GO_SWAP_PREFIX="$prefix/go"
+        COMMON_GO_SWAP_BACKUP="$work_dir/go.previous"
+        if ! mv "$prefix/go" "$work_dir/go.previous"; then
+            COMMON_GO_SWAP_PREFIX=""
+            COMMON_GO_SWAP_BACKUP=""
+            rm -rf "$work_dir"
+            error "Could not move the installed Go in $prefix/go aside"
+            return 1
+        fi
     fi
     if ! mv "$work_dir/go" "$prefix/go"; then
         if [ -e "$work_dir/go.previous" ] && ! mv "$work_dir/go.previous" "$prefix/go"; then
@@ -835,10 +952,14 @@ common_install_go() {
             error "Could not put the previous Go back; it is in $work_dir/go.previous"
             return 1
         fi
+        COMMON_GO_SWAP_PREFIX=""
+        COMMON_GO_SWAP_BACKUP=""
         rm -rf "$work_dir"
         error "Could not install Go into $prefix/go"
         return 1
     fi
+    COMMON_GO_SWAP_PREFIX=""
+    COMMON_GO_SWAP_BACKUP=""
     rm -rf "$work_dir"
 }
 
@@ -1375,14 +1496,12 @@ FISH_EOF
 
 # Fast Node Manager (fnm) hook
 FISH_EOF
-    if [ "$profile" = wsl2 ]; then
-        cat <<'FISH_EOF'
+    cat <<'FISH_EOF'
 if test -d "$HOME/.local/share/fnm"
     set -gx FNM_PATH "$HOME/.local/share/fnm"
     fish_add_path -g "$FNM_PATH"
 end
 FISH_EOF
-    fi
     cat <<'FISH_EOF'
 if command -v fnm >/dev/null 2>&1
     fnm env --use-on-cd --shell fish | source
@@ -1785,8 +1904,11 @@ extract() {
 
 export FNM_PATH="$HOME/.local/share/fnm"
 export PATH="$FNM_PATH:$PATH"
-export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
-mkdir -p "$XDG_RUNTIME_DIR"
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+fi
 if command -v fnm >/dev/null 2>&1; then
     eval "$(fnm env --use-on-cd --shell bash)"
 fi
@@ -1843,6 +1965,10 @@ common_ensure_user_dir() {
     local user="${1:-}" dir="${2:-}"
 
     [ -n "$user" ] && [ -n "$dir" ] || return 1
+    if ! common_reject_symlink_path "$dir"; then
+        warn "Refusing to use a directory path with a symlink: $dir"
+        return 1
+    fi
     if [ ! -d "$dir" ]; then
         install -d -m 0755 "$dir" || return 1
         if [ "$user" != root ]; then
@@ -1953,16 +2079,43 @@ common_setup_fish() {
 common_setup_bashrc() {
     local user="${1:-}" home="${2:-}" profile="${3:-}"
     local bashrc="${2:-}/.bashrc"
-    local config backup
+    local config backup tmp
 
     if [ -z "$home" ] || [ ! -d "$home" ]; then
         warn "Home directory ${home:-(none)} of $user is missing; its Bash configuration is skipped"
         return 1
     fi
+    if ! common_reject_symlink_path "$home"; then
+        warn "Refusing to write .bashrc for $user through a symlinked home path: $home"
+        return 1
+    fi
     config="$(common_render_bashrc "$profile")" || return 1
-    if [ -f "$bashrc" ] && ! head -n 1 "$bashrc" | grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$'; then
+    tmp="$(mktemp "$home/.bashrc.XXXXXX")" || return 1
+    if ! printf '%s\n' "$config" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ]; then
+        chmod --reference="$bashrc" "$tmp" 2>/dev/null || true
+    else
+        chmod 0644 "$tmp" 2>/dev/null || true
+    fi
+    if [ "$user" != root ]; then
+        chown "$user:" "$tmp" 2>/dev/null || true
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && cmp -s "$tmp" "$bashrc"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ -f "$bashrc" ] && [ ! -L "$bashrc" ] && ! grep -qE '^# (VPS|Mini PC|WSL2) Optimized Bash Configuration$' <<<"$(head -n 1 "$bashrc")"; then
         # Without a copy the user's own .bashrc is not replaced.
-        if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")" || ! cat "$bashrc" > "$backup"; then
+        if ! backup="$(mktemp "$bashrc.backup.$(date +%Y%m%d_%H%M%S).XXXXXX")"; then
+            rm -f "$tmp"
+            warn "Could not back up the existing .bashrc of $user; it is left as it is"
+            return 1
+        fi
+        if ! cat "$bashrc" > "$backup"; then
+            rm -f "$backup" "$tmp"
             warn "Could not back up the existing .bashrc of $user; it is left as it is"
             return 1
         fi
@@ -1970,9 +2123,62 @@ common_setup_bashrc() {
         chmod --reference="$bashrc" "$backup" 2>/dev/null || true
         log "Backed up existing .bashrc for $user to $backup"
     fi
-    printf '%s\n' "$config" > "$bashrc" || return 1
+    if ! mv -fT "$tmp" "$bashrc"; then
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+# common_append_authorized_keys <user> <target> <single-key> [source-file]: atomically merges
+# valid key lines into <target> owned by <user>. Existing regular content stays, duplicates are
+# skipped, a symlink is replaced instead of followed, and parent symlinks are rejected.
+common_append_authorized_keys() {
+    local user="${1:-}" target="${2:-}" key="${3:-}" file="${4:-}"
+    local dir tmp line
+
+    [ -n "$user" ] && [ -n "$target" ] || return 1
+    [ -n "$key" ] || [ -n "$file" ] || return 1
+    dir="$(dirname "$target")"
+    if ! common_reject_symlink_path "$dir"; then
+        warn "Refusing to write authorized_keys through a symlinked path: $target"
+        return 1
+    fi
+    if [ ! -d "$dir" ]; then
+        install -d -m 700 "$dir" || return 1
+    fi
+    tmp="$(mktemp "$dir/.authorized_keys.XXXXXX")" || return 1
+    if [ -f "$target" ] && [ ! -L "$target" ]; then
+        if ! cat "$target" > "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    if [ -s "$tmp" ] && [ "$(tail -c 1 "$tmp" | wc -l)" -eq 0 ]; then
+        if ! printf '\n' >> "$tmp"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        common_is_valid_ssh_public_key "$line" || continue
+        if ! grep -Fqx -- "$line" "$tmp"; then
+            if ! printf '%s\n' "$line" >> "$tmp"; then
+                rm -f "$tmp"
+                return 1
+            fi
+        fi
+    done < <(if [ -n "$key" ]; then printf '%s\n' "$key"; else cat "$file"; fi)
+    if ! chmod 600 "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
     if [ "$user" != root ]; then
-        chown "$user:" "$bashrc" 2>/dev/null || true
+        chown "$user:" "$tmp" 2>/dev/null || true
+    fi
+    if ! mv -fT "$tmp" "$target"; then
+        rm -f "$tmp"
+        return 1
     fi
 }
 

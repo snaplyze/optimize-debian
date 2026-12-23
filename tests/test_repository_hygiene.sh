@@ -25,22 +25,7 @@ test_no_crlf_in_shell_or_docs() {
     )
 }
 
-# The files of the tree under root, relative to it, one per line. In a git work tree these are
-# the files git tracks or does not ignore (a local .idea/ or an ignored draft must not fail the
-# test; a deleted but still tracked file is skipped); without .git (a `git archive`) every file.
-list_repository_files() {
-    local root="$1" file
-
-    if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        while IFS= read -r -d '' file; do
-            if [ -f "$root/$file" ]; then
-                printf '%s\n' "$file"
-            fi
-        done < <(git -C "$root" ls-files -z --cached --others --exclude-standard)
-    else
-        (cd "$root" && find . -path './.git' -prune -o -type f -printf '%P\n')
-    fi | sort
-}
+source "$ROOT_DIR/tests/lib/repository_files.sh"
 
 # Every file grep -I takes for text: no trailing whitespace, no blank line at the end of the file
 # (what `git diff --check` reports as blank-at-eof).
@@ -65,7 +50,7 @@ test_shell_scripts_parse() {
 
     cd "$ROOT_DIR"
     # `bash -n a.sh b.sh` checks only a.sh (the rest become its arguments), so check each file.
-    for file in *.sh lib/*.sh tests/*.sh; do
+    for file in *.sh lib/*.sh tests/*.sh tests/lib/*.sh; do
         [ -f "$file" ] || fail "no shell scripts matched: $file"
         bash -n "$file" || fail "syntax error in $file"
     done
@@ -137,13 +122,14 @@ test_optimizer_visual_shell_uses_clean_style() {
 
 # The table "Какой скрипт выбрать" in README.md names the version each script reports.
 test_readme_lists_script_versions() {
-    local script version
+    local script version readme_line
 
     for script in optimize_vps.sh optimize_vps_universal.sh optimize_mini_pc.sh optimize_wsl2.sh upgrade-to-debian13.sh; do
         version="$(sed -nE 's/^(readonly )?SCRIPT_VERSION="([^"]+)"$/\2/p' "$ROOT_DIR/$script")"
         [ -n "$version" ] || fail "$script must set SCRIPT_VERSION"
         grep -Fq -- "| \`$script\` |" "$ROOT_DIR/README.md" || fail "README.md must list $script"
-        grep -F -- "| \`$script\` |" "$ROOT_DIR/README.md" | grep -Fq -- "| $version |" ||
+        readme_line="$(grep -F -- "| \`$script\` |" "$ROOT_DIR/README.md" || true)"
+        grep -Fq -- "| $version |" <<<"$readme_line" ||
             fail "README.md must give $script the version $version"
     done
 }

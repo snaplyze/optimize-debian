@@ -38,13 +38,29 @@ jobs:
           exit 1
       - name: Runner preflight
         # The tests skip root-only checks under root, so CI must stay non-root to keep them required.
+        # Required tools are checked here so a missing tool cannot turn into a silent SKIP later.
         run: |
           set -euo pipefail
           if [ "$(id -u)" -eq 0 ]; then
             echo "::error::CI checks must run as a non-root user"
             exit 1
           fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, resolved 2026-10-20
+          required_tools=(awk bash curl fish gpg gpgconf grep gzip mktemp python3 sed sha256sum ssh-keygen tar unshare unzip visudo xz)
+          missing=()
+          for tool in "${required_tools[@]}"; do
+            if ! command -v "$tool" >/dev/null 2>&1 && [ ! -x "/usr/sbin/$tool" ] && [ ! -x "/sbin/$tool" ]; then
+              missing+=("$tool")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::CI checks require tools that are missing: ${missing[*]}"
+            exit 1
+          fi
+          if ! unshare -r true 2>/dev/null; then
+            echo "::error::CI checks require an unprivileged user namespace for the root-guard test"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, resolved 2026-12-23
         with:
           persist-credentials: false
       - name: ShellCheck
@@ -78,11 +94,69 @@ jobs:
           tar -xJf "$work/$archive" -C "$work"
           echo "$work/shellcheck-$version" >> "$GITHUB_PATH"
           "$work/shellcheck-$version/shellcheck" --version
+      - name: Actionlint
+        # actionlint is the release pinned in .github/actionlint.txt, checked by its SHA-256 with
+        # the same cache discipline as ShellCheck. It also lints workflow run blocks with the
+        # pinned shellcheck from the previous step.
+        run: |
+          set -euo pipefail
+          read -r version expected < <(grep -E '^v[0-9]' .github/actionlint.txt)
+          archive="actionlint_${version#v}_linux_amd64.tar.gz"
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/optimize-debian-actionlint"
+          mkdir -p "$cache"
+          if [ ! -f "$cache/$archive" ] \
+            || [ "$(sha256sum "$cache/$archive" | cut -d' ' -f1)" != "$expected" ]; then
+            fresh="$(mktemp "$cache/$archive.XXXXXX")"
+            trap 'rm -f "$fresh"' EXIT
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+              --output "$fresh" \
+              "https://github.com/rhysd/actionlint/releases/download/$version/$archive"
+            mv "$fresh" "$cache/$archive"
+          fi
+          work="$(mktemp -d "$RUNNER_TEMP/actionlint.XXXXXX")"
+          cp "$cache/$archive" "$work/$archive"
+          if [ "$(sha256sum "$work/$archive" | cut -d' ' -f1)" != "$expected" ]; then
+            echo "$archive does not match the SHA-256 in .github/actionlint.txt" >&2
+            exit 1
+          fi
+          tar -xzf "$work/$archive" -C "$work"
+          "$work/actionlint" --version
+          "$work/actionlint" -shellcheck="$(command -v shellcheck)"
       - name: Syntax
         # bash -n reads only its first file and passes the rest to it as arguments.
-        run: for f in *.sh lib/*.sh tests/*.sh; do bash -n "$f" || exit 1; done
-      - name: Lint
-        run: shellcheck -- *.sh lib/*.sh tests/*.sh
-      - name: Tests
-        # The runner's user must not be root: tests/test_root_privileges_check.sh skips under root.
-        run: for t in tests/*.sh; do bash "$t" || exit 1; done
+        run: for f in *.sh lib/*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f" || exit 1; done
+      - name: Lint and tests (parallel)
+        # Lint and Tests only read the tree and use mktemp, so they run concurrently in this job.
+        # Both are awaited and both outputs are printed before a combined failure is returned.
+        run: |
+          set -euo pipefail
+          out_dir="$(mktemp -d "$RUNNER_TEMP/checks.XXXXXX")"
+          trap 'rm -rf "$out_dir"' EXIT
+          (
+            shellcheck -- *.sh lib/*.sh tests/*.sh tests/lib/*.sh >"$out_dir/shellcheck.out" 2>&1
+          ) &
+          shellcheck_pid=$!
+          (
+            status=0
+            for t in tests/*.sh; do
+              name="$(basename "$t")"
+              if ! bash "$t" >"$out_dir/$name.out" 2>&1; then
+                status=1
+              fi
+            done
+            exit "$status"
+          ) &
+          tests_pid=$!
+          status=0
+          wait "$shellcheck_pid" || status=1
+          wait "$tests_pid" || status=1
+          cat "$out_dir/shellcheck.out"
+          for t in tests/*.sh; do
+            name="$(basename "$t")"
+            cat "$out_dir/$name.out"
+            if grep -Eq '^SKIP(PED)?:' "$out_dir/$name.out"; then
+              echo "::error::$t reported a skipped check in CI"
+              status=1
+            fi
+          done
+          exit "$status"

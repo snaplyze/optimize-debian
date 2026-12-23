@@ -67,6 +67,8 @@ test_plain_prompt_defaults() {
     assert_status 1 env TUI_BACKEND=plain bash -c 'source "$1"; printf "\n" | tui_prompt_yn "Proceed?" false' _ "$ROOT_DIR/lib/tui.sh"
     assert_status 1 env TUI_BACKEND=plain bash -c 'source "$1"; printf "n\n" | tui_prompt_yn "Proceed?" true' _ "$ROOT_DIR/lib/tui.sh"
     printf 'y\n' | TUI_BACKEND=plain tui_prompt_yn "Proceed?" false
+    assert_status 1 env TUI_BACKEND=plain bash -c 'source "$1"; tui_prompt_yn "Proceed?" true </dev/null' _ "$ROOT_DIR/lib/tui.sh"
+    assert_status 1 env TUI_BACKEND=plain bash -c 'source "$1"; tui_prompt_yn "Proceed?" false </dev/null' _ "$ROOT_DIR/lib/tui.sh"
 }
 
 test_plain_radiolist_fallback_status() {
@@ -98,7 +100,8 @@ EOF
     chmod +x "$dir/bin/curl"
     printf '#!/bin/sh\necho gum\n' > "$dir/build/gum"
     chmod +x "$dir/build/gum"
-    tar -czf "$serve/gum_0.17.0_Linux_x86_64.tar.gz" -C "$dir/build" gum
+    local gum_version="$TUI_GUM_VERSION"
+    tar -czf "$serve/gum_${gum_version}_Linux_x86_64.tar.gz" -C "$dir/build" gum
 
     run_install() {
         PATH="$dir/bin:$PATH" CURL_LOG="$dir/curl.log" SERVE="$serve" GUM="$dir/gum" TUI_GUM_VERSION="$1" bash -c '
@@ -106,7 +109,7 @@ EOF
             test_sum="$3"
             tui_gum_asset_arch() { printf "x86_64\n"; }
             if [ "$2" != pinned ]; then
-                tui_gum_sha256() { [ "$TUI_GUM_VERSION" = 0.17.0 ] && printf "%s\n" "$test_sum"; }
+                tui_gum_sha256() { printf "%s\n" "$test_sum"; }
             fi
             tui_install_gum
         ' _ "$ROOT_DIR/lib/tui.sh" "$2" "${3:-}"
@@ -114,12 +117,14 @@ EOF
 
     # The archive matches the sum: gum is installed, and only the archive is downloaded.
     : > "$dir/curl.log"
-    run_install 0.17.0 test "$(sha256sum "$serve/gum_0.17.0_Linux_x86_64.tar.gz" | awk '{print $1}')" || fail "gum with the pinned sum must install"
+    run_install "$gum_version" test "$(sha256sum "$serve/gum_${gum_version}_Linux_x86_64.tar.gz" | awk '{print $1}')" || fail "gum with the pinned sum must install"
     [ -x "$dir/gum" ] || fail "gum must be installed into GUM"
     [ "$(wc -l < "$dir/curl.log")" -eq 1 ] || fail "only the archive may be downloaded: $(cat "$dir/curl.log")"
     grep -qF -- "--proto =https" "$dir/curl.log" || fail "gum must be downloaded over HTTPS only"
     grep -qF -- "--max-time 300" "$dir/curl.log" || fail "the gum download must be bounded in time"
     grep -qF -- "--retry-max-time 300" "$dir/curl.log" || fail "gum retries must stay within the time limit"
+    grep -qF -- "https://github.com/charmbracelet/gum/releases/download/v${gum_version}/gum_${gum_version}_Linux_x86_64.tar.gz" "$dir/curl.log" || \
+        fail "gum must download the pinned release URL: $(cat "$dir/curl.log")"
     if grep -q checksums.txt "$dir/curl.log"; then
         fail "checksums.txt must not be consulted"
     fi
@@ -127,7 +132,7 @@ EOF
     # A substituted archive (the real pinned sum does not match the test archive) is refused.
     rm -f "$dir/gum"
     status=0
-    run_install 0.17.0 pinned || status=$?
+    run_install "$gum_version" pinned || status=$?
     [ "$status" -eq 1 ] || fail "an archive that misses the pinned sum must be refused, got $status"
     [ ! -e "$dir/gum" ] || fail "a refused archive must not be installed"
 
@@ -138,8 +143,19 @@ EOF
     [ "$status" -eq 1 ] || fail "an unpinned gum version must be refused, got $status"
     [ ! -s "$dir/curl.log" ] || fail "an unpinned gum version must not be downloaded"
 
-    tui_gum_sha256 x86_64 | grep -Eqx '[0-9a-f]{64}' || fail "gum $TUI_GUM_VERSION must be pinned for x86_64"
     rm -rf "$dir"
+}
+
+# TEST-6: the default gum version and every archive checksum are fixed expectations.
+test_gum_pins_are_exact() {
+    [ "$TUI_GUM_VERSION" = 2.0.2 ] || fail "gum default version changed: $TUI_GUM_VERSION"
+    [ "$(tui_gum_sha256 x86_64)" = d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2 ] || \
+        fail "gum x86_64 checksum changed"
+    [ "$(tui_gum_sha256 arm64)" = 8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5 ] || \
+        fail "gum arm64 checksum changed"
+    [ "$(tui_gum_sha256 armv7)" = a7ee9b68052e401c47335982fec7fc1d246868abfe6b542654432ee2df7a8141 ] || \
+        fail "gum armv7 checksum changed"
+    ! tui_gum_sha256 riscv64 >/dev/null || fail "gum must not accept an unpinned architecture"
 }
 
 # SEC-8: an interrupted gum download leaves no temporary directory when lib/common.sh is there:
@@ -175,8 +191,18 @@ CURL_EOF
     rm -rf "$dir"
 }
 
+test_gum_path_rejects_directory() {
+    local dir
+    dir="$(mktemp -d)"
+    mkdir "$dir/gumdir"
+    assert_status 1 env PATH="$PATH" GUM="$dir/gumdir" TUI_GUM_BIN='' bash -c 'source "$1"; tui_gum_path >/dev/null' _ "$ROOT_DIR/lib/tui.sh"
+    rm -rf "$dir"
+}
+
 main() {
+    test_gum_path_rejects_directory
     test_install_gum_checks_the_pinned_sum
+    test_gum_pins_are_exact
     test_install_gum_cleans_up_when_interrupted
     test_forced_backend_selection
     test_auto_backend_prefers_gum_and_skips_ncurses

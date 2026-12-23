@@ -33,11 +33,11 @@ test_username_validation() {
 }
 
 test_wsl_conf_rendering() {
-    common_render_wsl_conf "" | grep -q '^systemd=true$' || fail "WSL config should enable systemd"
-    if common_render_wsl_conf "" | grep -q '^default='; then
+    grep -q '^systemd=true$' <<<"$(common_render_wsl_conf "")" || fail "WSL config should enable systemd"
+    if grep -q '^default=' <<<"$(common_render_wsl_conf "")"; then
         fail "empty WSL default user must not render default="
     fi
-    common_render_wsl_conf snaplyze | grep -q '^default=snaplyze$' || \
+    grep -q '^default=snaplyze$' <<<"$(common_render_wsl_conf snaplyze)" || \
         fail "WSL config should render a non-empty default user"
 }
 
@@ -54,8 +54,13 @@ test_docker_source_rendering() {
 test_unattended_upgrades_rendering() {
     local rendered
     rendered="$(common_render_debian_unattended_upgrades_conf)"
-    grep -q "\${distro_id}:\${distro_codename}-security" <<<"$rendered" || \
-        fail "unattended-upgrades should include Debian security origin"
+    grep -Fq 'Unattended-Upgrade::Origins-Pattern {' <<<"$rendered" || \
+        fail "unattended-upgrades should use Origins-Pattern"
+    grep -Fq "\"origin=Debian,codename=\${distro_codename}-security,label=Debian-Security\";" <<<"$rendered" || \
+        fail "unattended-upgrades should match Debian security by codename and label"
+    if grep -Fq 'Allowed-Origins' <<<"$rendered"; then
+        fail "unattended-upgrades must not use legacy Allowed-Origins"
+    fi
     if grep -Eq 'ESMApps|ESM:' <<<"$rendered"; then
         fail "unattended-upgrades must not include Ubuntu ESM origins"
     fi
@@ -77,6 +82,96 @@ test_debian_backports_source_rendering() {
     assert_status 1 common_render_debian_backports_source ""
 }
 
+test_ssh_key_validation() {
+    if ! command -v ssh-keygen >/dev/null 2>&1; then
+        [ -z "${CI:-}" ] || fail "ssh-keygen is required in CI"
+        printf 'SKIP: ssh-keygen is not installed\n'
+        return 0
+    fi
+    local dir key
+    dir="$(mktemp -d)"
+    ssh-keygen -q -t ed25519 -N "" -C test@host -f "$dir/id" >/dev/null
+    key="$(cat "$dir/id.pub")"
+    common_is_valid_ssh_public_key "$key" || fail "a real public key must be accepted"
+    ! common_is_valid_ssh_public_key "host.example $key" || fail "known_hosts line must be rejected"
+    ! common_is_valid_ssh_public_key "$(head -n 1 "$dir/id")" || fail "private key line must be rejected"
+    ! common_is_valid_ssh_public_key "ssh-ed25519 notbase64!" || fail "broken key body must be rejected"
+    ! common_is_valid_ssh_public_key "" || fail "empty key must be rejected"
+    rm -rf "$dir"
+}
+
+test_admin_account_validation() {
+    assert_status 1 common_validate_admin_account "definitely_missing_admin_12345"
+    assert_status 2 common_validate_admin_account root
+    assert_status 2 common_validate_admin_account nobody
+    # System UID below 1000 and a non-login shell are rejected too.
+    # shellcheck disable=SC2329 # Invoked by common_validate_admin_account.
+    getent() { printf 'sysuser:x:999:999::/home/sysuser:/bin/bash\n'; }
+    assert_status 2 common_validate_admin_account sysuser
+    # shellcheck disable=SC2329 # Invoked by common_validate_admin_account.
+    getent() { printf 'locked:x:1001:1001::/home/locked:/usr/sbin/nologin\n'; }
+    assert_status 3 common_validate_admin_account locked
+    unset -f getent
+}
+
+test_authorized_keys_symlinks() {
+    local dir target outside real link
+    dir="$(mktemp -d)"
+    # shellcheck disable=SC2329 # Invoked by common_append_authorized_keys.
+    ssh-keygen() { [ "$1" = "-l" ] && [ "$2" = "-f" ] && grep -Eq '^ssh-ed25519 .+' "$3"; }
+    # shellcheck disable=SC2329 # Invoked by common_append_authorized_keys.
+    chown() { return 0; }
+
+    mkdir "$dir/real"
+    outside="$dir/outside"
+    printf 'outside-key\n' > "$outside"
+    target="$dir/real/authorized_keys"
+    ln -s "$outside" "$target"
+    common_append_authorized_keys root "$target" "ssh-ed25519 AAAA-new new@example" || fail "symlinked authorized_keys must be replaced"
+    [ ! -L "$target" ] || fail "authorized_keys symlink must be replaced"
+    [ "$(cat "$outside")" = outside-key ] || fail "authorized_keys symlink target must stay unchanged"
+    grep -Fxq "ssh-ed25519 AAAA-new new@example" "$target" || fail "new key must be in the replacement file"
+    [ "$(stat -c %a "$target")" = 600 ] || fail "authorized_keys must be mode 600"
+
+    # Existing file without a trailing newline gets one before a new key.
+    target="$dir/real/no_newline"
+    printf 'ssh-ed25519 AAAA-old old@example' > "$target"
+    common_append_authorized_keys root "$target" "ssh-ed25519 AAAA-new new@example" || fail "append without trailing newline must work"
+    [ "$(wc -l < "$target")" = 2 ] || fail "append without trailing newline must keep two lines: $(cat "$target")"
+    grep -Fxq "ssh-ed25519 AAAA-old old@example" "$target" || fail "old key must stay"
+    grep -Fxq "ssh-ed25519 AAAA-new new@example" "$target" || fail "new key must be appended on its line"
+
+    real="$dir/real2"
+    link="$dir/link2"
+    mkdir "$real"
+    ln -s "$real" "$link"
+    if common_append_authorized_keys root "$link/authorized_keys" "ssh-ed25519 AAAA-new new@example" >/dev/null 2>&1; then
+        fail "a symlinked parent directory must be rejected"
+    fi
+    [ ! -e "$real/authorized_keys" ] || fail "nothing may be written through a symlinked parent"
+    unset -f ssh-keygen chown
+    rm -rf "$dir"
+}
+
+test_packages_installed() {
+    # shellcheck disable=SC2329 # Invoked by common_packages_installed.
+    dpkg-query() {
+        case "${!#}" in
+            ok) printf 'install ok installed' ;;
+            config) printf 'deinstall ok config-files' ;;
+            half) printf 'half-installed' ;;
+            *) return 1 ;;
+        esac
+    }
+    common_packages_installed ok || fail "an installed package must pass"
+    common_packages_installed ok ok || fail "several installed packages must pass"
+    ! common_packages_installed config || fail "a config-files package must not count as installed"
+    ! common_packages_installed half || fail "a half-installed package must not count as installed"
+    ! common_packages_installed ok missing || fail "a missing package must fail even next to an installed one"
+    ! common_packages_installed || fail "an empty package list must fail"
+    unset -f dpkg-query
+}
+
 test_user_home() {
     local home
     home="$(common_user_home "root")"
@@ -88,6 +183,7 @@ test_safe_write_sudoers() {
     local dir target
 
     if ! command -v visudo >/dev/null 2>&1 && [ ! -x /usr/sbin/visudo ]; then
+        [ -z "${CI:-}" ] || fail "visudo is required in CI"
         printf 'SKIP: common_safe_write_sudoers cases: visudo is not installed\n'
         return 0
     fi
@@ -120,6 +216,7 @@ test_safe_write_sudoers() {
         chmod 755 "$dir/sudoers.d"
         [ "$(cat "$target")" = "ops ALL=(ALL) NOPASSWD:ALL" ] || fail "a failed write must keep the old sudoers file"
     else
+        [ -z "${CI:-}" ] || fail "unwritable sudoers case must not be skipped in CI"
         printf 'SKIP: unwritable sudoers directory case: running as root\n'
     fi
 
@@ -150,6 +247,10 @@ main() {
     test_docker_source_rendering
     test_unattended_upgrades_rendering
     test_debian_backports_source_rendering
+    test_ssh_key_validation
+    test_admin_account_validation
+    test_authorized_keys_symlinks
+    test_packages_installed
     test_user_home
     test_safe_write_sudoers
     printf 'tests/test_common_helpers.sh: OK\n'

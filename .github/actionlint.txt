@@ -1,0 +1,3 @@
+# actionlint release for CI: the version and the SHA-256 of actionlint_<version>_linux_amd64.tar.gz
+# from https://github.com/rhysd/actionlint/releases (the release's own digest), resolved 2026-12-23.
+v1.7.12 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8

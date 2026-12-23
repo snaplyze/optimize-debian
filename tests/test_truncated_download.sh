@@ -42,7 +42,7 @@ test_truncated_script_changes_nothing() {
     local script="$1"
     local size cut percent
 
-    tail -n 1 "$ROOT_DIR/$script" | grep -qxF 'optimize_main "$@"' || fail "$script must end with the optimize_main call"
+    grep -qxF 'optimize_main "$@"' <<<"$(tail -n 1 "$ROOT_DIR/$script")" || fail "$script must end with the optimize_main call"
 
     # The first step of every script is the root check. In the copy it records that the steps
     # started and stops there, so the test never runs a step and does not depend on the host OS.

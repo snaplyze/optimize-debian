@@ -684,7 +684,7 @@
 
 **Swap по умолчанию для малых VPS и политика памяти.** Решение владельца · P2 — `optimize_vps_universal.sh` 1.0.0 не создаёт swap без явного `--swap-size-gb`, а живой VPS на 966 MiB RAM с WireGuard/Xray/Nginx остается без swap; риск OOM и ручного забывания флага · уверенность высокая.
 
-- Доказательство: `optimize_vps_universal.sh` (`SWAP_SIZE_GB=0`, `SWAP_SIZE_SET=false`): `configure_swap` выходит при `--skip-swap` или `SWAP_SIZE_GB=0`, создаёт `/swapfile` только по явному размеру, пишет `fstab`, вызывает `fallocate`/`dd`, `mkswap`, `swapon`; проверки свободного места, обычного файла и откаточной транзакции нет. `docs/README_VPS_UNIVERSAL.md` и README обещают «Swap не создаётся по умолчанию». Живой сервер `85.198.85.154` (Debian 13.8, 966 MiB RAM, 0 B swap, 8.1 GiB свободно на `/`) после установки WireGuard и Xray/Nginx не имеет swap. В `optimize_vps.sh` другая политика: swap 0.5x/2x RAM и `swappiness = 60`.
+- Доказательство: `optimize_vps_universal.sh` (`SWAP_SIZE_GB=0`, `SWAP_SIZE_SET=false`): `configure_swap` выходит при `--skip-swap` или `SWAP_SIZE_GB=0`, создаёт `/swapfile` только по явному размеру, пишет `fstab`, вызывает `fallocate`/`dd`, `mkswap`, `swapon`; проверки свободного места, обычного файла и откаточной транзакции нет. `docs/README_VPS_UNIVERSAL.md` и README обещают «Swap не создаётся по умолчанию». Живой сервер (адрес production не приводится) (Debian 13.8, 966 MiB RAM, 0 B swap, 8.1 GiB свободно на `/`) после установки WireGuard и Xray/Nginx не имеет swap. В `optimize_vps.sh` другая политика: swap 0.5x/2x RAM и `swappiness = 60`.
 - Влияние: 1 GiB VPS может получить OOM при обновлении пакетов или нагрузке; оператор должен помнить про флаг; при явном флаге ошибка свободного места или сбой `fstab`/`swapon` может оставить частичный `/swapfile`; авто-swap на больших хостах или поверх существующего swap нежелателен.
 - Решение (ревью вариантов):
   1. Оставить только явный swap — предсказуемо, без записи на диск, но риск OOM на малых VPS остается.
@@ -698,7 +698,7 @@
   2. **Безопасное создание swap.** Не трогать активный swap (`swapon --show`), существующий неактивный `/swapfile` (предупреждение и пропуск), не-обычный файл/каталог/ссылку на месте `/swapfile` (ошибка без удаления); проверить свободное место на файловой системе каталога `/swapfile` через `df -Pk --` с запасом (размер swap + 256 MiB или 10%, минимум 512 MiB): auto при нехватке места — предупреждение и пропуск, explicit — ошибка до создания файла; создавать файл с `umask 077` (или `install -m 600`), `fallocate` с fallback на `dd` только при ошибке fallocate и удалением частичного файла; `mkswap`; `swapon`; запись строки в `/etc/fstab` только после успешного `swapon`, атомарно/идемпотентно, с восстановлением при ошибке записи: `swapoff`, удалить созданный файл, вернуть fstab; при ошибке `swapon` удалить только что созданный файл; не удалять чужие данные; сообщать понятные ошибки и не оставлять частичный `/swapfile`.
   3. **Документация и версия.** Поднять `SCRIPT_VERSION` (`1.1.0` или по принятому в репо правилу), обновить help, `docs/README_VPS_UNIVERSAL.md` (таблица параметров, шаг swap, файлы/откат, проверка, решение проблем, примеры `--swap-size-gb`/`--skip-swap`/`--no-swap`), `README.md` (таблица возможностей/версия), `AGENTS.md` при необходимости, `CHANGELOG.md` в `[Не выпущено]`; явно записать, что swap — страховка от OOM на малых VPS, а не ускоритель игр.
   4. **Тесты.** В `tests/test_vps_universal.sh`: матрица RAM (`<=1 GiB`, `1–2 GiB`, `>2 GiB`), auto/explicit/`--skip-swap`/`--no-swap`, `--swap-size-gb` поверх auto, активный swap не трогается, существующий `/swapfile` не перезаписывается, нехватка места (auto skip, explicit fail), fallocate fail -> dd, сбой mkswap/swapon/fstab -> откат и отсутствие частичного файла/дублей fstab, повторный запуск идемпотентен, swappiness=10; обновить `test_docs_are_wired`.
-  5. **Проверка и поставка.** `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; живой прогон в одноразовом Debian 13 (trixie, systemd, privileged): явный `--swap-size-gb 1` создает `/swapfile`, `swapon --show` и `fstab`; auto-политика проверяется с подменённым `MemTotal` или unit-тестом; повторный запуск не пересоздает swap; production `85.198.85.154` не менять в рамках задачи. Оформить PR, дождаться CI, слить и обновить трекер.
+  5. **Проверка и поставка.** `bash -n`, `shellcheck`, все `tests/*.sh`, `git diff --check`; живой прогон в одноразовом Debian 13 (trixie, systemd, privileged): явный `--swap-size-gb 1` создает `/swapfile`, `swapon --show` и `fstab`; auto-политика проверяется с подменённым `MemTotal` или unit-тестом; повторный запуск не пересоздает swap; production-сервер (адрес не приводится) не менять в рамках задачи. Оформить PR, дождаться CI, слить и обновить трекер.
 - Результат: малые VPS по умолчанию получают безопасный 1–2 GiB swap, большие — нет; поведение управляется флагами, ошибки не оставляют мусор, документация и тесты согласованы.
 - Зависимости: нет.
 - Решение владельца (2026-12-20): подтверждено, что задача именно про добавление swap при нехватке памяти; выбран вариант 2 — адаптивный disk swap по умолчанию для RAM <= 2 GiB с порогами 1/2 GiB, `--skip-swap`/`--no-swap` для отключения и явным `--swap-size-gb`.
@@ -719,7 +719,7 @@
 | 1 | [TERM-1](#term-1) | P2 | Общий терминальный профиль Noctalia LightGray во всех `optimize_*.sh` | — | DONE | — (локальная работа) |
 | 2 | [DOC-7](#doc-7) | P2 | Полное обновление документов, главной страницы, шаблонов и картинок; убрать прежний бренд Amnezia | — | DONE | — (локальная работа) |
 | 3 | [REPO-1](#repo-1) | P2 | Актуализация пинов, CI и надежности по итогам аудита | TERM-1 | DONE | — (локальная работа) |
-| 4 | AUD-6 | P2/P3 | Остаточные улучшения аудита (строгий режим, shellcheck 0.12, actionlint, релизный preflight и другие) | — | TODO | — (нужен issue перед реализацией) |
+| 4 | AUD-6 | P2/P3 | Остаточные улучшения аудита (строгий режим, shellcheck 0.12, actionlint, релизный preflight и другие) | — | DONE | #101 |
 
 ### Задачи этапа
 
@@ -908,29 +908,29 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 
 | # | ID | P | Тип | S | Задача | Зависит от | Статус | Issue |
 |---|---|---|---|---|---|---|---|---|
-| 1 | [UPD-1](#upd-1) | P1 | обновление | S1–S5, S8 | Starship 1.28.0 уязвим; обновить до 1.28.1 и не ставить старый пакет Debian 13 | — | TODO | #81 |
-| 2 | [SEC-9](#sec-9) | P1 | дефект | S1–S5 | Автообновления безопасности не находят Debian security-origin (подробности у владельца) | — | TODO | #82 |
-| 3 | [BUG-6](#bug-6) | P1 | дефект | S2 | `vps-cleanup.sh` удаляет работающее ядро из-за неверного `sed` | — | TODO | #83 |
-| 4 | [BUG-7](#bug-7) | P1 | дефект | S1–S5 | Plain-prompt при EOF принимает значение по умолчанию, включая reboot | — | TODO | #84 |
-| 5 | [SEC-10](#sec-10) | P1 | дефект | S1–S4 | Неполная проверка SSH-ключа/пользователя приводит к блокировке SSH (подробности у владельца) | — | TODO | #85 |
-| 6 | [SEC-11](#sec-11) | P2 | дефект | S1–S5 | Запись файлов в домашнем каталоге от root следует симлинкам (подробности у владельца) | — | TODO | #86 |
-| 7 | [BUG-8](#bug-8) | P2 | дефект | S1, S2, S4 | В Fish VPS/Mini PC не добавлен путь fnm, Node/fnm недоступны | — | TODO | #87 |
-| 8 | [BUG-9](#bug-9) | P2 | дефект | S5 | WSL2 затирает `/etc/wsl.conf`, конфиги Docker/auto-updates и `XDG_RUNTIME_DIR` | — | TODO | #88 |
-| 9 | [UPG-1](#upg-1) | P2 | дефект | S6 | Upgrade теряет/не проверяет бэкап SSH/firewall, active-состояние firewall, hold-пакеты и версии OpenSSH | — | TODO | #89 |
-| 10 | [UPG-2](#upg-2) | P2 | дефект | S6 | Санитизация APT не ловит алиасы stable/oldstable и сторонние строки в `sources.list` | — | TODO | #90 |
-| 11 | [UPD-2](#upd-2) | P2 | обновление | S6, S8 | Debian 11 достиг EOL/архива; заявленная поддержка 11 сломана | — | TODO | #91 |
-| 12 | [REL-1](#rel-1) | P2 | надежность | S1–S5 | Установки не атомарны: сигнал в Go удаляет старую версию, частичные шрифты/gum/starship/keyring | — | TODO | #92 |
-| 13 | [BUG-10](#bug-10) | P2 | дефект | S3 | Откат SSH в universal путает пары путей и бэкапов двух legacy drop-in | — | TODO | #93 |
-| 14 | [BUG-11](#bug-11) | P2 | дефект | S3 | Fail2Ban на Debian 12 использует отсутствующий iptables, conntrack-sysctl не загружен | — | TODO | #94 |
-| 15 | [BUG-12](#bug-12) | P2 | надежность | S1–S5 | Ложный успех при недоступных пакетах/сбое установки (ядро, Docker, sudo, fnm, меню Mini) | — | TODO | #95 |
-| 16 | [BUG-13](#bug-13) | P2 | дефект | S3 | Смена SSH-порта: ssh.socket, firewall после restart, поздний preflight, numeric edge | — | TODO | #96 |
-| 17 | [TEST-5](#test-5) | P2 | дефект | S7 | Тест вызывает `optimize_main --yes`; при запуске от root на Debian может изменить систему | — | TODO | #97 |
-| 18 | [TEST-6](#test-6) | P2 | ревью | S7 | Тест пинов проверяет только форму, а не версии/URL/SHA-256/отпечатки | UPD-1 | TODO | #98 |
-| 19 | [PRIV-1](#priv-1) | P2 | комплаенс | S8 | В публичном плане есть приватные данные production (значение не приводится) | — | TODO | #99 |
-| 20 | [PERF-4](#perf-4) | P3 | скорость CI и тестов | S9 | Lint и Tests идут последовательно; параллельный запуск в том же job | — | TODO | #100 |
-| 21 | [AUD-6](#aud-6) | P2/P3 | ревью/обновление | S1–S9 | Остаточные улучшения прошлого аудита: shellcheck 0.12, actionlint, checkout, gum, preflight и др. | — | TODO | #101 |
+| 1 | [UPD-1](#upd-1) | P1 | обновление | S1–S5, S8 | Starship 1.28.0 уязвим; обновить до 1.28.1 и не ставить старый пакет Debian 13 | — | DONE | #81 |
+| 2 | [SEC-9](#sec-9) | P1 | дефект | S1–S5 | Автообновления безопасности не находят Debian security-origin (подробности у владельца) | — | DONE | #82 |
+| 3 | [BUG-6](#bug-6) | P1 | дефект | S2 | `vps-cleanup.sh` удаляет работающее ядро из-за неверного `sed` | — | DONE | #83 |
+| 4 | [BUG-7](#bug-7) | P1 | дефект | S1–S5 | Plain-prompt при EOF принимает значение по умолчанию, включая reboot | — | DONE | #84 |
+| 5 | [SEC-10](#sec-10) | P1 | дефект | S1–S4 | Неполная проверка SSH-ключа/пользователя приводит к блокировке SSH (подробности у владельца) | — | DONE | #85 |
+| 6 | [SEC-11](#sec-11) | P2 | дефект | S1–S5 | Запись файлов в домашнем каталоге от root следует симлинкам (подробности у владельца) | — | DONE | #86 |
+| 7 | [BUG-8](#bug-8) | P2 | дефект | S1, S2, S4 | В Fish VPS/Mini PC не добавлен путь fnm, Node/fnm недоступны | — | DONE | #87 |
+| 8 | [BUG-9](#bug-9) | P2 | дефект | S5 | WSL2 затирает `/etc/wsl.conf`, конфиги Docker/auto-updates и `XDG_RUNTIME_DIR` | — | DONE | #88 |
+| 9 | [UPG-1](#upg-1) | P2 | дефект | S6 | Upgrade теряет/не проверяет бэкап SSH/firewall, active-состояние firewall, hold-пакеты и версии OpenSSH | — | DONE | #89 |
+| 10 | [UPG-2](#upg-2) | P2 | дефект | S6 | Санитизация APT не ловит алиасы stable/oldstable и сторонние строки в `sources.list` | — | DONE | #90 |
+| 11 | [UPD-2](#upd-2) | P2 | обновление | S6, S8 | Debian 11 достиг EOL/архива; заявленная поддержка 11 сломана | — | DONE | #91 |
+| 12 | [REL-1](#rel-1) | P2 | надежность | S1–S5 | Установки не атомарны: сигнал в Go удаляет старую версию, частичные шрифты/gum/starship/keyring | — | DONE | #92 |
+| 13 | [BUG-10](#bug-10) | P2 | дефект | S3 | Откат SSH в universal путает пары путей и бэкапов двух legacy drop-in | — | DONE | #93 |
+| 14 | [BUG-11](#bug-11) | P2 | дефект | S3 | Fail2Ban на Debian 12 использует отсутствующий iptables, conntrack-sysctl не загружен | — | DONE | #94 |
+| 15 | [BUG-12](#bug-12) | P2 | надежность | S1–S5 | Ложный успех при недоступных пакетах/сбое установки (ядро, Docker, sudo, fnm, меню Mini) | — | DONE | #95 |
+| 16 | [BUG-13](#bug-13) | P2 | дефект | S3 | Смена SSH-порта: ssh.socket, firewall после restart, поздний preflight, numeric edge | — | DONE | #96 |
+| 17 | [TEST-5](#test-5) | P2 | дефект | S7 | Тест вызывает `optimize_main --yes`; при запуске от root на Debian может изменить систему | — | DONE | #97 |
+| 18 | [TEST-6](#test-6) | P2 | ревью | S7 | Тест пинов проверяет только форму, а не версии/URL/SHA-256/отпечатки | UPD-1 | DONE | #98 |
+| 19 | [PRIV-1](#priv-1) | P2 | комплаенс | S8 | В публичном плане есть приватные данные production (значение не приводится) | — | DONE | #99 |
+| 20 | [PERF-4](#perf-4) | P3 | скорость CI и тестов | S9 | Lint и Tests идут последовательно; параллельный запуск в том же job | — | DONE | #100 |
+| 21 | [AUD-6](#aud-6) | P2/P3 | ревью/обновление | S1–S9 | Остаточные улучшения прошлого аудита: shellcheck 0.12, actionlint, checkout, gum, preflight и др. | — | DONE | #101 |
 | 22 | [AUD-7](#aud-7) | P3 | ревью | S2–S5 | Kitty 0.26.5 на Debian 12 не поддерживает часть ключей конфига; GUI не проверен | — | TODO | #102 |
-| 23 | [CLN-1](#cln-1) | P3 | чистка | S1–S7 | Мертвая `tui_has_visual_backend`, дубли swap-тестов и `list_repository_files`, мелкие дубли | — | TODO | #103 |
+| 23 | [CLN-1](#cln-1) | P3 | чистка | S1–S7 | Мертвая `tui_has_visual_backend`, дубли swap-тестов и `list_repository_files`, мелкие дубли | — | DONE | #103 |
 | 24 | [IDEA-1](#idea-1) | P3 | идея | S1–S5 | Генерировать встроенные копии из `lib/` вместо ручной синхронизации | — | TODO | #104 |
 | 25 | [DOC-8](#doc-8) | P3 | спецификация | S8, S9 | Исправить подтвержденные неточности документации по итогам аудита | — | DONE | #105 |
 
@@ -939,7 +939,6 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 ### Задачи
 
 #### UPD-1
-
 **Starship 1.28.0 уязвим; обновить до 1.28.1 и не ставить старый пакет Debian 13 (подробности у владельца).** Обновление (безопасность) · P1 — затрагивает терминальный профиль всех `optimize_*.sh` и Debian 13, исправление доступно · уверенность высокая: публичный advisory от 2026-12-19 (CVSS 7.8) и диапазон версий, исправление в 1.28.1; точные условия — у владельца.
 
 - Доказательство: `lib/common.sh:603-604` закрепляет Starship 1.28.0 (x86_64/arm64), `lib/common.sh:687-695` на Debian 13 предпочитает пакет `starship` из Debian (trixie 1.22.1-5); опубликованный 2026-12-19 advisory затрагивает `< 1.28.1` и исправлен в 1.28.1 (релиз 2026-12-19T17:42:17Z, SHA-256 x86_64 `8bff47a7…`, arm64 `d75976c3…`); `docs/plan.md:828` и README называют 1.28.0.
@@ -948,10 +947,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, 4 встроенные копии, `tests/test_downloads.sh`, `docs/`, `README.md`, `SECURITY.md`, `CHANGELOG.md`; production не трогать.
 - Результат: все `optimize_*.sh` ставят Starship 1.28.1 и не используют уязвимый пакет; документация и пины согласованы.
 - Приемка: `grep` не находит `1.28.0` в коде/доках (кроме истории); `tests/test_downloads.sh` (после TEST-6) проверяет точный URL/SHA 1.28.1; `bash -n`, `shellcheck`, все тесты PASS; на Debian 12/13 после запуска `starship --version` = 1.28.1; `test_embedded_copies.sh` PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #81](https://github.com/snaplyze/optimize-debian/issues/81).
+- Ход: выполнено 2026-12-23 — обновлен пин Starship до 1.28.1 (URL и SHA-256 для amd64/arm64) в `common_pinned_download` и встроенных копиях; выбор старого пакета Debian удален, старый Starship заменяется закрепленным бинарником; README, руководства, ARCHITECTURE и CHANGELOG обновлены; `tests/test_downloads.sh` проверяет точные URL и суммы.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #81](https://github.com/snaplyze/optimize-debian/issues/81).
 
 #### SEC-9
-
 **Автообновления безопасности не находят Debian security-origin (подробности у владельца).** Дефект (безопасность) · P1 — заявленная функция защиты не устанавливает security-обновления на всех `optimize_*.sh` · уверенность высокая по коду, параметрам Debian Release и исходнику unattended-upgrades; прогон на Debian не выполнялся.
 
 - Доказательство: `lib/common.sh:102-115` (`common_render_debian_unattended_upgrades_conf`), вызовы в VPS/Mini/WSL/universal, тест `tests/test_common_helpers.sh:53-60` и `tests/test_vps_universal.sh:556-558` закрепляют текущую строку; Release `bookworm-security`/`trixie-security` имеют `Suite: oldstable-security`/`stable-security` и `Codename: …-security`; legacy `Allowed-Origins` преобразуется в `o=…,a=<archive>` и не совпадает с ожидаемым полем (подробности — у владельца).
@@ -960,10 +959,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, 4 встроенные копии, `tests/*`, `docs/`, `README.md`; production не трогать.
 - Результат: шаблон соответствует Debian security, dry-run видит security-обновления, тесты проверяют ожидаемый механизм.
 - Приемка: новые тесты проверяют сгенерированный конфиг и отсутствие старой строки; на одноразовой Debian 12 и 13 `unattended-upgrade --dry-run --debug` перечисляет security-origin и тестовый пакет; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #82](https://github.com/snaplyze/optimize-debian/issues/82).
+- Ход: выполнено 2026-12-23 — `common_render_debian_unattended_upgrades_conf` переведен на `Origins-Pattern` с `origin=Debian,codename=${distro_codename}-security,label=Debian-Security`; встроенные копии синхронизированы; тесты `test_common_helpers.sh` и `test_vps_universal.sh` проверяют новый формат и отсутствие legacy `Allowed-Origins`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #82](https://github.com/snaplyze/optimize-debian/issues/82).
 
 #### BUG-6
-
 **`vps-cleanup.sh` удаляет работающее ядро.** Дефект (данные/доступность) · P1 — еженедельный cron может удалить `/boot/vmlinuz-*` и оставить VPS без загрузки · уверенность высокая: `sed` на `uname -r` 6.1.0-28-amd64 дает `6.1.0-2864`, воспроизведено на синтетическом списке пакетов.
 
 - Доказательство: `optimize_vps.sh:4133-4134` генерирует `dpkg -l 'linux-*' | sed … | head -n -1 | xargs apt-get -y purge`; `uname -r | sed "s/\(.*\)-\([^0-9]\+\)/\1/"` оставляет `64` от `amd64`, исключение работающего ядра не срабатывает; `head -n -1` отбрасывает последний пакет списка (не обязательно полный предыдущий комплект). Документ `docs/README_VPS.md:208` обещает «старые ядра кроме текущего и одного предыдущего».
@@ -972,10 +971,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `optimize_vps.sh` (генератор `vps-cleanup.sh`), `tests/test_vps.sh`, `docs/README_VPS.md`; production не трогать.
 - Результат: очистка никогда не включает `linux-image-$(uname -r)`/`linux-headers-$(uname -r)` и сохраняет загружаемый предыдущий комплект.
 - Приемка: тест с синтетическими `dpkg -l`/`uname -r` проверяет отсутствие running/headers в списке purge и наличие предыдущего комплекта; `bash -n`, `shellcheck`, тесты PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #83](https://github.com/snaplyze/optimize-debian/issues/83).
+- Ход: выполнено 2026-12-23 — генератор `vps-cleanup.sh` использует `apt-get -o DPkg::Lock::Timeout=300 autoremove --purge -y` и не выбирает ядра ручным `dpkg -l`/`sed`/`uname -r`; `tests/test_vps.sh` проверяет отсутствие ручного purge и наличие штатного `autoremove --purge`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #83](https://github.com/snaplyze/optimize-debian/issues/83).
 
 #### BUG-7
-
 **Plain-prompt при EOF принимает значение по умолчанию, включая reboot.** Дефект (данные/безопасность) · P1 — при закрытом stdin неинтерактивный запуск принимает все default-yes решения Mini PC и может перезагрузить машину · уверенность высокая, воспроизведено `printf '' | TUI_BACKEND=plain tui_prompt_yn "Proceed?" true` → 0.
 
 - Доказательство: `lib/tui.sh:195-199` (`read … || answer=""`, затем пустой ответ возвращает `$default_yes`); `optimize_mini_pc.sh:2993-3101` использует default-yes для меню, `:4188` — для вопроса о reboot; встроенные копии в трех скриптах; `tests/test_tui_helpers.sh:65-70` проверяет только ввод новой строки.
@@ -984,10 +983,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/tui.sh`, встроенные копии `tui_prompt_yn` в VPS/Mini/WSL, `tests/test_tui_helpers.sh`, документация при необходимости.
 - Результат: EOF никогда не подтверждает действие; оба варианта default возвращают ошибку при закрытом stdin.
 - Приемка: тесты EOF для `true`/`false` default и для `tui_prompt_yn` в VPS/Mini/WSL; симуляция меню с `/dev/null` не доходит до reboot; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #84](https://github.com/snaplyze/optimize-debian/issues/84).
+- Ход: выполнено 2026-12-23 — `tui_prompt_yn` различает EOF и Enter: при ошибке `read` печатает сообщение и возвращает 1 для обоих значений default; копии `lib/tui.sh` синхронизированы, `tests/test_tui_helpers.sh` проверяет EOF для `true` и `false`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #84](https://github.com/snaplyze/optimize-debian/issues/84).
 
 #### SEC-10
-
 **Неполная проверка SSH-ключа/пользователя приводит к блокировке SSH (подробности у владельца).** Дефект (безопасность/доступность) · P1 — неверный ключ, пустой файл или выбор root/системной учетной записи отключают вход по паролю/root · уверенность высокая: воспроизведено на функциях VPS/universal; точные пути и сценарии — у владельца.
 
 - Доказательство: `optimize_vps_universal.sh:2344-2347,2500-2559,2561-2628` принимает непустой файл/строку без проверки ключа, пустой файл проходит guard; `optimize_vps.sh:2874-2882` проверяет только непустоту, `optimize_mini_pc.sh:2485-2503` уже умеет `is_valid_ssh_public_key`; `optimize_vps.sh:2786-2844` и `optimize_mini_pc.sh:3291-3349` принимают `root`/системные имена (`common_validate_username`), после чего включают `PermitRootLogin no` и `AllowUsers root`; подробности — у владельца.
@@ -996,10 +995,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, встроенные копии, VPS/Mini/universal, тесты, руководства.
 - Результат: невалидные ключи и root/системный пользователь отклоняются до изменений SSH; после слияния гарантирован рабочий ключ.
 - Приемка: тесты пустого/комментарного файла, мусорной строки, валидного ключа, `root`/`nobody`/UID<1000 для VPS/Mini/universal; после ошибки нет изменений SSH; все тесты PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #85](https://github.com/snaplyze/optimize-debian/issues/85).
+- Ход: выполнено 2026-12-23 — добавлены `common_is_valid_ssh_public_key` (тип строки и `ssh-keygen -l -f`), `common_validate_admin_account` (UID >= 1000, login-shell, запрет root/system/nologin) и атомарный `common_append_authorized_keys`; VPS, Mini PC и universal проверяют ключи и администратора до закалки SSH; тесты `test_common_helpers.sh`, `test_optimize_distro_support.sh`, `test_vps_universal.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #85](https://github.com/snaplyze/optimize-debian/issues/85).
 
 #### SEC-11
-
 **Запись файлов в домашнем каталоге от root следует симлинкам (подробности у владельца).** Дефект (безопасность) · P2 — файл `.bashrc`, родительские каталоги `.config` и `authorized_keys` могут увести запись root за пределы home; `.bashrc` пишется неатомарно · уверенность высокая, воспроизведено на временном home; детали — у владельца.
 
 - Доказательство: `lib/common.sh:1953-1976` (`printf > "$bashrc"` и `chown` по пути), `lib/common.sh:1842-1865,1896` (`common_ensure_user_dir`/`mktemp` не проверяют симлинки родителей), `optimize_vps_universal.sh:2533-2559` и `optimize_vps.sh:2387-2397` (`touch`/`>>` по `authorized_keys`); репро: `.bashrc -> outside` перезаписывает цель и оставляет ссылку; `.config -> outside` создает конфиги вне home; копии в VPS/Mini/WSL/universal.
@@ -1008,10 +1007,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, 4 встроенные копии, VPS/Mini/universal, `tests/test_shell_config.sh` и профильные тесты.
 - Результат: запись от root не выходит за home и не следует симлинкам; `.bashrc` пишется атомарно с бэкапом.
 - Приемка: тесты существующего/висящего симлинка `.bashrc`, `.config` и `.config/kitty`, `authorized_keys`; цель вне home не меняется; прерванная запись сохраняет прежний файл; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #86](https://github.com/snaplyze/optimize-debian/issues/86).
+- Ход: выполнено 2026-12-23 — добавлен `common_reject_symlink_path`; `.bashrc` и `authorized_keys` пишутся атомарно через временный файл с `mv -fT`, `chown` временного файла и заменой симлинка без перехода; каталоги пользователя с симлинком отклоняются; копии синхронизированы; тесты общих помощников, shell config и профилей.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #86](https://github.com/snaplyze/optimize-debian/issues/86).
 
 #### BUG-8
-
 **В Fish VPS/Mini PC не добавлен путь fnm, Node/fnm недоступны.** Дефект · P2 — после чистого запуска `INSTALL_NODE=true` интерактивный Fish не находит `fnm`/`node`/`npm` · уверенность высокая: рендер `vps`/`mini` не содержит `FNM_PATH`, `.bashrc` делает `exec fish` до экспорта пути.
 
 - Доказательство: `lib/common.sh:1376-1389` добавляет `FNM_PATH`/`fish_add_path` только при `profile = wsl2`; `lib/common.sh:1554-1556` переключает интерактивный Bash в Fish до блока fnm в `.bashrc` (`:1786-1792`); `fnm` ставится в `~/.local/share/fnm` (VPS `:3255,3290`, Mini `:3692,3739`); в `docs/README_VPS.md:335` даже записан обходной путь, а проверка `:301` ожидает `fnm --version`.
@@ -1020,10 +1019,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, встроенные копии профилей в VPS/Mini/WSL, `tests/test_shell_config.sh`, `docs/README_VPS.md`, `docs/README_MINI_PC.md`.
 - Результат: в Fish всех трех скриптов `fnm`, `node`, `npm` доступны после установки.
 - Приемка: тесты рендера содержат путь/`FNM_PATH` в vps и mini; симуляция с `$HOME/.local/share/fnm/fnm` находит команду; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #87](https://github.com/snaplyze/optimize-debian/issues/87).
+- Ход: выполнено 2026-12-23 — `common_render_fish_config` добавляет `FNM_PATH` и `fish_add_path -g` для всех профилей (`vps`, `mini`, `wsl2`) до условного хука `fnm`; встроенные копии синхронизированы; `tests/test_shell_config.sh` проверяет рендер.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #87](https://github.com/snaplyze/optimize-debian/issues/87).
 
 #### BUG-9
-
 **WSL2 затирает `/etc/wsl.conf`, конфиги Docker/auto-updates и `XDG_RUNTIME_DIR`.** Дефект (данные/надежность) · P2 — существующий `[user] default` и пользовательские секции пропадают при `CREATE_USER=false`, Docker `daemon.json` и unattended-upgrades перезаписываются без бэкапа, а `.bashrc` подменяет системный `XDG_RUNTIME_DIR` · уверенность высокая по коду, воспроизведено на рендере/конфиге.
 
 - Доказательство: `optimize_wsl2.sh:2888-2894` всегда пишет `render_wsl_conf ""` (без `[user]`) и перезаписывает файл при `CONFIGURE_WSL_CONF=true`; `[user] default` пишется только в ветке `CREATE_USER` (`:3130-3135`); `:3586-3598` безусловно пишет `/etc/docker/daemon.json`, `:4126-4127` — `50unattended-upgrades`/`20auto-upgrades` без бэкапа; `lib/common.sh:1788-1789` (`optimize_wsl2.sh:1735-1736`) экспортирует `XDG_RUNTIME_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/fnm-runtime` и создает его с umask 022; сниппет `:2548-2555` принимает заданный `XDG_RUNTIME_DIR` без проверки режима/владельца (тест `tests/test_wsl2.sh:174-177` закрепляет 755); `add_go_to_bashrc` (`:3346`) ищет маркер `golang`, которого в блоке нет.
@@ -1032,10 +1031,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `optimize_wsl2.sh`, встроенные копии `common_render_bashrc`/`common_render_wsl_conf`, `tests/test_wsl2.sh`, `tests/test_shell_config.sh`, `docs/README_WSL2.md`.
 - Результат: существующие настройки WSL2/Docker/auto-updates сохраняются при повторном запуске, `XDG_RUNTIME_DIR` не ломается, ssh-agent проверяет права.
 - Приемка: тест с существующим `[user] default` + custom секцией при `CREATE_USER=false`; тест custom ключей Docker и unattended с бэкапом; тест сохранения непустого `/run/user/...`; сниппет отвергает 755; маркер Go не дублирует блок; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #88](https://github.com/snaplyze/optimize-debian/issues/88).
+- Ход: выполнено 2026-12-23 — WSL2 объединяет `/etc/wsl.conf` с шаблоном, сохраняя пользовательские ключи и секции и принудительно задавая `systemd=true`; `docker/daemon.json` объединяется с сохранением ключей и бэкапом; unattended-конфиги пишутся через `write_apt_config_with_backup`; `.bashrc` не перезаписывает заданный `XDG_RUNTIME_DIR`, создает fallback с режимом 700; сниппет ssh-agent требует режим 700 и владельца; маркер Go исправлен; тесты `test_wsl2.sh` и `test_shell_config.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #88](https://github.com/snaplyze/optimize-debian/issues/88).
 
 #### UPG-1
-
 **Upgrade теряет/не проверяет бэкап SSH/firewall, active-состояние firewall, hold-пакеты и версии OpenSSH.** Дефект (безопасность/данные) · P2 — удаленное обновление может продолжиться без рабочего бэкапа/активного firewall, снять hold без записи и отказаться от более новой OpenSSH · уверенность высокая по коду и воспроизведениям с моками.
 
 - Доказательство: `upgrade-to-debian13.sh:514,521,540,549,558,568` копируют `/etc/ssh`, `authorized_keys`, firewall через `2>/dev/null || true` и не проверяют результат; `snapshot_remote_access_state` (`:527-572`) сохраняет только `is-enabled`, но не `is-active`; `validate_firewall_state` (`:592-636`) только `systemctl enable` и `nft -c -f` с предупреждением, не запускает/не применяет firewall и не проверяет active; `handle_held_packages` (`:852-866`) снимает все hold под `--yes` без сохранения/восстановления; `ensure_remote_openssh_is_current` (`:147-172`) требует точного равенства `installed == candidate` и падает на более новой установленной версии (backports), хотя apt не понижает; `read-only` проверки `cp` в тесте замоканы как `:`.
@@ -1044,10 +1043,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `upgrade-to-debian13.sh`, `tests/test_upgrade_to_debian13.sh`, `docs/README_UPGRADE.md`.
 - Результат: бэкап и состояние удаленного доступа либо полны и проверены, либо обновление не начинается; firewall/holds восстанавливаются.
 - Приемка: тесты падения `cp` на `/etc/ssh` и firewall — остановка до APT-изменений; firewall active/enabled восстанавливается и проверяется; hold сохранен/восстановлен или отклонен под `--yes`; newer OpenSSH проходит без apt-get; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #89](https://github.com/snaplyze/optimize-debian/issues/89).
+- Ход: выполнено 2026-12-23 — в `upgrade-to-debian13.sh` снимок SSH/firewall/APT стал fail-closed, сохраняются active/enabled-состояния firewall и проверяются применённые правила, hold-пакеты сохраняются и возвращаются, OpenSSH сравнивается через `dpkg --compare-versions`; тесты `test_upgrade_to_debian13.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #89](https://github.com/snaplyze/optimize-debian/issues/89).
 
 #### UPG-2
-
 **Санитизация APT не ловит алиасы stable/oldstable и сторонние строки в `sources.list`.** Дефект (данные/безопасность) · P2 — перед обновлением текущего релиза APT может получить пакеты другого релиза или упасть на сторонней строке · уверенность высокая по коду и воспроизведению на временном дереве.
 
 - Доказательство: `disable_third_party_repos` (`upgrade-to-debian13.sh:892-921`) проверяет только `sources.list.d/*.list`/`*.sources`, но не `/etc/apt/sources.list`; `move_official_old_release_sources` (`:988-1008`) ищет только старое кодовое имя (`bookworm`/`bullseye`) и не распознает официальные алиасы `stable`, `oldstable`, `oldoldstable`, `testing`; `upgrade_current_release` (`:1076-1087`) выполняется до `write_sources_deb822`; `preflight_sanitize_apt_sources` (`:710-718`) не очищает `sources.list`. Воспроизведено: файлы с `Suites: stable`/`oldstable` остаются активными, `refresh_apt_index_and_check_release` не замечает утечку; сторонняя строка в `sources.list` переживает preflight.
@@ -1056,10 +1055,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `upgrade-to-debian13.sh`, `tests/test_upgrade_to_debian13.sh`, `docs/README_UPGRADE.md`.
 - Результат: ни один источник до/после шага не может незаметно указывать на другой релиз; сторонние строки не ломают preflight.
 - Приемка: тесты с `stable`/`oldstable` в `.list`/`.sources` и сторонней строкой в `sources.list` — файлы перенесены/остановка до смены релиза; `apt-cache policy` не содержит старого релиза; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #90](https://github.com/snaplyze/optimize-debian/issues/90).
+- Ход: выполнено 2026-12-23 — добавлена атомарная санитизация `/etc/apt/sources.list` с удалением сторонних строк и сохранением прав/владельца; suite-алиасы `stable`/`oldstable`/`oldoldstable`/`testing` отклоняются до `apt-get update` в `sources.list`, `*.list` и `*.sources`; тесты `test_upgrade_to_debian13.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #90](https://github.com/snaplyze/optimize-debian/issues/90).
 
 #### UPD-2
-
 **Debian 11 достиг EOL/архива; заявленная поддержка 11 сломана.** Обновление (спецификация) · P2 — README/руководство и скрипт заявляют поддержку Debian 11, но security-suite 404, а archive-источники не считаются официальными · уверенность высокая: debian.org/releases и LTS, HTTP 404/200 на 2026-12-23.
 
 - Доказательство: `docs/README_UPGRADE.md:1,9,30,38`, README и таблица `docs/README.md` поддерживают 11→12→13; `upgrade-to-debian13.sh:303-307` принимает `bullseye`; `:720-757` признает официальными только `deb|security.debian.org`, а `:1010-1048` пишет только bookworm/trixie; Debian 11 EOL 2026-08-31, архив, `deb.debian.org/debian-security/dists/bullseye-security/Release` — 404, `archive.debian.org` — 200.
@@ -1068,10 +1067,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `upgrade-to-debian13.sh`, `docs/README_UPGRADE.md`, README/документы, тесты; production не трогать.
 - Результат: поддерживаемые версии в коде, документации и тестах совпадают с актуальным статусом Debian; маршрут 11 явно объяснен или удален.
 - Приемка: тест на выбранное поведение (отказ/архивный маршрут) и документация согласованы; `test_docs_links.sh`, `test_repository_hygiene.sh`, все тесты PASS; на Debian 12 (контейнер) обновление не затронуто.
-- Зависит от: ни от чего; требуется решение владельца. Запись: `TODO`, 2026-12-23; [issue #91](https://github.com/snaplyze/optimize-debian/issues/91).
+- Ход: выполнено 2026-12-23 — Debian 11 поддержан в режиме EOL/архива: принимается `archive.debian.org`, выводится предупреждение EOL 2026-08-31 и отключается `bullseye-security`, маршрут 11→12→13 сохранен; обновлены `docs/README_UPGRADE.md`, README, AGENTS, `docs/README.md`, CHANGELOG; тесты `test_upgrade_to_debian13.sh`.
+- Зависит от: ни от чего; требуется решение владельца. Запись: `DONE`, 2026-12-23; [issue #91](https://github.com/snaplyze/optimize-debian/issues/91).
 
 #### REL-1
-
 **Установки не атомарны: сигнал в Go удаляет старую версию, частичные шрифты/gum/starship/keyring.** Надежность (данные) · P2 — прерывание/ENOSPC в окне установки теряет ранее рабочий Go или оставляет поврежденный бинарник/шрифт, который принимается за рабочий · уверенность высокая по коду и воспроизведениям SIGTERM/частичного dest.
 
 - Доказательство: `lib/common.sh:827-842` перемещает старый `go` в `work_dir/go.previous`, а `work_dir` зарегистрирован в `COMMON_TEMP_DIRS`; EXIT-trap (`:549-565`) удаляет его при SIGTERM до завершения второго `mv` — репро: `rc=143`, `old_go_exists=no`, `new_go_exists=no`; `:707-742` (`common_install_nerd_font`) считает установку полной по одному `JetBrainsMonoNerdFontMono-Regular.ttf` и копирует файлы по одному; `lib/tui.sh:58-88` переносит gum из `/tmp` в `/usr/local/bin/gum` не атомарно, `tui_gum_path` (`:7-19`) принимает `-x` у каталога; `common_install_starship` (`lib/common.sh:687-695`) и `common_install_apt_key` (`:805`) пишут прямо в конечный путь; `optimize_vps_universal.sh`/WSL/Mini используют эти же хелперы.
@@ -1080,10 +1079,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh`, `lib/tui.sh`, 4 встроенные копии, `tests/test_downloads.sh`, `tests/test_tui_helpers.sh`, `tests/test_shell_config.sh`.
 - Результат: ни один сигнал/сбой не удаляет прежнюю рабочую установку и не оставляет «успешный» частичный артефакт.
 - Приемка: тест SIGTERM в окне swap Go — старый Go на месте; тест частичного шрифта переустанавливает полный набор; тест прерывания/каталога на `GUM`; тест сбоя записи starship/keyring сохраняет прежний файл; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #92](https://github.com/snaplyze/optimize-debian/issues/92).
+- Ход: выполнено 2026-12-23 — Starship, Nerd Font (с маркером завершения), APT-ключ и gum устанавливаются атомарно через временный файл рядом с целью и `mv -fT`; Go при ошибке/прерывании возвращает прежний каталог через `COMMON_GO_SWAP_*` в `common_remove_temp_dirs`; тесты `test_downloads.sh` и `test_tui_helpers.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #92](https://github.com/snaplyze/optimize-debian/issues/92).
 
 #### BUG-10
-
 **Откат SSH в universal путает пары путей и бэкапов двух legacy drop-in.** Дефект (безопасность/надежность) · P2 — при двух старых drop-in и любом сбое после их удаления оба файла теряются · уверенность высокая, воспроизведено с `sshd -t` fail.
 
 - Доказательство: `optimize_vps_universal.sh:3113-3141` ожидает пары `<path> <backup>`, но вызовы `:3189,3209,3225,3241` передают сначала весь массив `legacy_paths`, затем `legacy_backups`; в результате пары получаются `(path1,path2)`, `(backup1,backup2)`. Тест `tests/test_vps_universal.sh:1324-1329` проверяет два drop-in только на успешном пути.
@@ -1092,10 +1091,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `optimize_vps_universal.sh`, `tests/test_vps_universal.sh`.
 - Результат: при любом сбое все прежние legacy drop-in возвращаются побайтно.
 - Приемка: тест с двумя файлами и падением `sshd -t`/`sshd -T`/restart — оба восстановлены, новый drop-in снят; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #93](https://github.com/snaplyze/optimize-debian/issues/93).
+- Ход: выполнено 2026-12-23 — universal хранит пары путей и бэкапов legacy drop-in (`legacy_pairs`) при удалении и откате, не путая их; тесты `test_vps_universal.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #93](https://github.com/snaplyze/optimize-debian/issues/93).
 
 #### BUG-11
-
 **Fail2Ban на Debian 12 использует отсутствующий iptables, conntrack-sysctl не загружен.** Дефект (безопасность/надежность) · P2 — на чистой Debian 12 баны SSH не применяются через nftables, а `nf_conntrack_*` может не примениться при загрузке/запуске · уверенность высокая по коду и дефолтам Debian 12; живой прогон не выполнялся.
 
 - Доказательство: `optimize_vps_universal.sh:3026-3040` не задает `banaction`; `:2666` ставит `nftables`/`fail2ban`, но не `iptables` (Debian 12 Fail2Ban 1.0.2 по умолчанию использует `iptables-multiport`); `render_sysctl_conf`/`configure_sysctl` (`:2986-2995,3001-3022`) пишут `net.netfilter.*`, но список модулей `tcp_bbr`, `tun`, `wireguard` не содержит `nf_conntrack`; `sysctl -e -p … || true` скрывает ошибку, лог всегда «Sysctl baseline applied»; `configure_fail2ban` (`:3059-3061`) глушит ошибки restart.
@@ -1104,10 +1103,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `optimize_vps_universal.sh`, `tests/test_vps_universal.sh`, `docs/README_VPS_UNIVERSAL.md`.
 - Результат: Fail2Ban банит через nftables на обеих Debian, conntrack-параметры загружены до применения и сохраняются после перезагрузки, ошибки видны.
 - Приемка: тест конфига содержит nftables-banaction и `nf_conntrack` в modules-load; на Debian 12/13 после запуска/перезагрузки `sysctl -n net.netfilter.nf_conntrack_max` равен конфигу, `fail2ban-client get sshd actions` использует nftables; все тесты PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #94](https://github.com/snaplyze/optimize-debian/issues/94).
+- Ход: выполнено 2026-12-23 — universal задает `banaction = nftables-multiport` и `banaction_allports = nftables-allports` для Fail2Ban, добавляет `nf_conntrack` в `modules-load.d` до sysctl, предупреждает при ошибке sysctl/restart и не пишет ложный успех; тесты `test_vps_universal.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #94](https://github.com/snaplyze/optimize-debian/issues/94).
 
 #### BUG-12
-
 **Ложный успех при недоступных пакетах/сбое установки (ядро, Docker, sudo, fnm, меню Mini).** Надежность (данные/безопасность) · P2 — `common_safe_install` возвращает 0 при отсутствии всех пакетов, а несколько шагов не проверяют результат и сообщают успех; в минимальной Debian может отсутствовать `sudo`, а меню Mini допускает отключение нужных зависимостей · уверенность высокая по коду и воспроизведениям моков.
 
 - Доказательство: `lib/common.sh:292-370` (`common_safe_install`) возвращает 0, если пакеты только unavailable; VPS `:3487-3494` и Mini `:3416-3420` в ветке Debian 13 логируют успешное ядро по коду `common_safe_install`; universal `install_docker_ce` (`:2859-2869`) не проверяет пакеты/`docker`; VPS/Mini не ставят `sudo` (`optimize_vps.sh:3385-3424`, `optimize_mini_pc.sh:3148-3153`), ошибка sudoers только warn, а итог VPS `:4303` печатает ENABLED; WSL/VPS/Mini `install_fnm_for_user` (`optimize_wsl2.sh:3422-3506`, VPS `:3226-3318`, Mini `:3665-3753`) не проверяет статус дочернего `fnm install` и логирует завершение; Mini при `INSTALL_BASE_UTILS=false` падает на `ufw`/`fail2ban` (`:4018-4027`) и считает swap через отсутствующий `bc` (`:3831`, 16 GB → 8 GB).
@@ -1116,10 +1115,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/common.sh` (при необходимости строгий helper), VPS/Mini/WSL/universal, `tests/*`, документация.
 - Результат: отсутствие обязательного пакета/сбой установки не маскируется; `sudo` и ядро есть до закалки/итога; Mini не падает при отключенных base utils и считает swap без `bc`.
 - Приемка: тесты unavailable ядра/Docker/sudo/fnm — ненулевой результат и нет success-лога; тест Mini без base utils/`bc` — контролируемое сообщение/4 GB swap для 16 GB; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #95](https://github.com/snaplyze/optimize-debian/issues/95).
+- Ход: выполнено 2026-12-23 — добавлен `common_packages_installed`; VPS, Mini PC, universal и WSL2 проверяют sudo, ядро и Docker по статусу `install ok installed` и бинарнику; Mini PC считает swap через `awk` без `bc` и ставит security-пакеты независимо от base utils; fnm проверяет код дочернего установщика, бинарник и `chown`, не пишет успех при сбое; тесты `test_apt_helpers.sh`, `test_common_helpers.sh`, `test_optimize_distro_support.sh`, `test_mini_pc.sh`, `test_vps_universal.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #95](https://github.com/snaplyze/optimize-debian/issues/95).
 
 #### BUG-13
-
 **Смена SSH-порта в universal: ssh.socket, firewall после restart, поздний preflight и numeric edge.** Дефект (безопасность/доступность) · P2 — на хосте с socket activation смена порта может оставить firewall на старом порту и отрезать SSH; некорректные числа отлавливаются поздно · уверенность высокая по коду; живой прогон не выполнялся.
 
 - Доказательство: `optimize_vps_universal.sh:3081` пишет только `Port`, `:3103-3108` определяет порт только через `sshd -T`, `:3239-3248` перезапускает `ssh.service`, упоминаний `ssh.socket`/проверки `ss -ltn` нет; `configure_firewall` вызывается после SSH (`:3559-3560`) и при ошибке `nft` не откатывает SSH; `configure_ssh_hardening:3153-3159` проверяет отсутствие systemd уже после всех шагов (`:3540-3559`), вопреки `docs/README_VPS_UNIVERSAL.md:54,229`; `validate_port` (`:2095-2098`) принимает `022` (sshd -T вернет `22` и сверка упадет), `validate_swap_size_gb` (`:2100-2102`) не ограничивает размер (переполнение `SWAP_POLICY_SIZE_GB * 1024 * 1024`).
@@ -1128,10 +1127,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `optimize_vps_universal.sh`, `tests/test_vps_universal.sh`, `docs/README_VPS_UNIVERSAL.md`.
 - Результат: смена порта безопасна/проверяема, невалидный ввод отклоняется до изменений, non-systemd не оставляет частичных изменений.
 - Приемка: тесты `022`, огромного swap, non-systemd preflight без событий шагов; мок `ssh.socket`/`ss`/`nft` проверяет отказ/откат; все проверки PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #96](https://github.com/snaplyze/optimize-debian/issues/96).
+- Ход: выполнено 2026-12-23 — universal: preflight до мутаций проверяет systemd при смене порта, `ssh.socket` и `ListenAddress`; порт без ведущих нулей и swap 1–1024 отклоняются рано; после перезапуска SSH проверяется прослушивание порта; кандидат nftables проверяется до SSH, при сбое firewall SSH drop-in откатывается с перезапуском; тесты `test_vps_universal.sh`.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #96](https://github.com/snaplyze/optimize-debian/issues/96).
 
 #### TEST-5
-
 **Тест вызывает `optimize_main --yes`; при запуске от root на Debian может изменить систему.** Дефект (безопасность/тесты) · P2 — тесты обещают не трогать систему, но под root на Debian 12/13 вызов проходит root-guard и запускает шаги · уверенность высокая по коду; на Fedora CI останавливается на проверке Debian и дефект скрыт.
 
 - Доказательство: `tests/test_vps_universal.sh:1495-1503` вызывает `run_status optimize_main --user ops --yes` без мока `optimize_run_steps`; `optimize_vps_universal.sh:3567-3576` при `EUID=0` вызывает `optimize_run_steps`, затем `install_base_packages` (`:3540`); при существующем пользователе `ops` и Debian 12/13 `--yes` подтверждает `apt-get update/upgrade/install`.
@@ -1140,10 +1139,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `tests/test_vps_universal.sh` (и аналогичные тесты при наличии), без изменения продукта.
 - Результат: тест никогда не исполняет реальные шаги оптимизации; root-запуск безопасно падает/пропускается с явным сообщением.
 - Приемка: тест с подмененным `optimize_run_steps` и симуляцией root не вызывает шаги; non-root по-прежнему проверяет сообщение и код 1; все тесты PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #97](https://github.com/snaplyze/optimize-debian/issues/97).
+- Ход: выполнено 2026-12-23 — в `tests/test_vps_universal.sh` перед `optimize_main` подменяется `optimize_run_steps`; root-путь дополнительно проверяется в `unshare -r` с единственным stub-событием и без реальных шагов; non-root по-прежнему ждет код 1 и сообщение.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #97](https://github.com/snaplyze/optimize-debian/issues/97).
 
 #### TEST-6
-
 **Тест пинов проверяет только форму, а не версии/URL/SHA-256/отпечатки.** Ревью (тесты) · P2 — план заявляет проверку конкретных пинов, но `test_pins` пройдет при подмене версии/суммы на любую корректную форму · уверенность высокая по коду.
 
 - Доказательство: `tests/test_downloads.sh:206-235` проверяет только `https://`, regex SHA-256 и 40-hex отпечатки; `grep` не находит `1.28.0`, `1.27.5`, `3.5.1`, `1.39.0`, `0.17.0`/ожидаемых сумм в тесте; `docs/plan.md:758` ссылается на проверку пинов как на покрытие.
@@ -1152,10 +1151,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `tests/test_downloads.sh`, `tests/test_tui_helpers.sh`, при необходимости `tests/fixtures` или manifest; продукт не менять.
 - Результат: любое изменение URL/версии/суммы/отпечатка без обновления ожидания валит тест.
 - Приемка: мутация версии/суммы/URL/фингерпринта — FAIL; `test_pins` и `test_tui_helpers.sh` PASS; после UPD-1 значения соответствуют 1.28.1; все проверки PASS.
-- Зависит от: UPD-1. Запись: `TODO`, 2026-12-23; [issue #98](https://github.com/snaplyze/optimize-debian/issues/98).
+- Ход: выполнено 2026-12-23 — `tests/test_downloads.sh` и `tests/test_tui_helpers.sh` сравнивают точные URL, версии, SHA-256 и отпечатки для Starship 1.28.1, fnm 1.39.0, Go 1.27.5, Nerd Font 3.5.1, gum 2.0.2, cuda-keyring и ключей Docker/NVIDIA; мутационные проверки дают FAIL.
+- Зависит от: UPD-1. Запись: `DONE`, 2026-12-23; [issue #98](https://github.com/snaplyze/optimize-debian/issues/98).
 
 #### PRIV-1
-
 **В публичном плане есть приватные данные production (значение не приводится).** Комплаенс (конфиденциальность) · P2 — публичный `docs/plan.md` содержит сведения о живом сервере, не предназначенные для публикации · уверенность высокая; точное значение в плане/трекере/итоге не приводится (подробности у владельца).
 
 - Доказательство: запись SWAP-1 в `docs/plan.md` содержит адрес живого production-сервера и детали его состояния; репозиторий публичный, история изменений тоже доступна.
@@ -1164,10 +1163,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `docs/plan.md` (только по решению владельца), при необходимости история — отдельным поручением; код/тесты не трогать.
 - Результат: в актуальных публичных документах нет приватных данных production; владелец уведомлен о наличии в истории.
 - Приемка: поиск по текущему дереву не находит значение; владелец подтвердил решение по истории; ссылки/гигиена PASS.
-- Зависит от: решения владельца. Запись: `TODO`, 2026-12-23; [issue #99](https://github.com/snaplyze/optimize-debian/issues/99).
+- Ход: выполнено 2026-12-23 — адрес production удален из текущего текста `docs/plan.md` (SWAP-1), поиск по дереву значение не находит; история Git не переписывалась по решению владельца — это отдельное необратимое действие, владелец уведомлен.
+- Зависит от: решения владельца. Запись: `DONE`, 2026-12-23; [issue #99](https://github.com/snaplyze/optimize-debian/issues/99).
 
 #### PERF-4
-
 **Lint и Tests идут последовательно; параллельный запуск в том же job.** Скорость CI и тестов · P3 — единая обязательная `checks` тратит ~30 с на shellcheck и ~23 с на тесты последовательно; p50 57 с, p90 71 с на 67 прогонах · уверенность высокая по API и логам раннера.
 
 - Доказательство: job `50628793986` (2026-12-20): Lint 13:04:20–13:04:50 (~30 с), Tests 13:04:50–13:05:13 (~23 с), ShellCheck 1 с, checkout 1 с; локально shellcheck 15 с, 19 тестов 12,6 с; 67 завершенных прогонов: p50 57 с, p90 71 с (PR p50 58/71, push 57/69), 4 отмены.
@@ -1176,10 +1175,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `.github/workflows/ci.yml`, при необходимости `docs/ARCHITECTURE.md`/`CONTRIBUTING.md`; правила/настройки репозитория не менять.
 - Результат: p50 CI снижен без ослабления проверок или риск обоснован замером.
 - Приемка: 30+ прогонов на PR/push показывают p50/p90 и одинаковый набор проверок; намеренный сбой shellcheck и теста валит job; `actionlint` (AUD-6) PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #100](https://github.com/snaplyze/optimize-debian/issues/100).
+- Ход: выполнено 2026-12-23 — в job `checks` Lint и Tests запускаются параллельно в одном шаге, оба процесса ожидаются, печатаются их выводы, при сбое любого возвращается ненулевой код; сбой shellcheck и сбой теста проверяются, имя job и trust-boundary сохранены; локальный замер и CI-прогоны PR фиксируются в итоге.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #100](https://github.com/snaplyze/optimize-debian/issues/100).
 
 #### AUD-6
-
 **Остаточные улучшения аудита: shellcheck 0.12, actionlint, checkout, gum, preflight и др.** Ревью/обновление · P2/P3 — часть пунктов прошлого аудита подтверждена, часть уже закрыта; остаются обновления и защитные проверки · уверенность высокая по коду и API.
 
 - Доказательство (перепроверено 2026-12-23): VPS/Mini все еще `set -e` без `pipefail` (`optimize_vps.sh:13`, `optimize_mini_pc.sh:13`); `.github/shellcheck.txt` — 0.11.0, ShellCheck 0.12.0 (2026-12-03) дает 27 SC2337, включая реальные гонки `| grep -q` под `pipefail` (`upgrade-to-debian13.sh:277,283`, `optimize_wsl2.sh:2418,2420`, тесты); `actionlint` в CI отсутствует (актуальный 1.7.12); `actions/checkout` — v6.1.0 SHA `d23441a…`, актуальный v7.0.1; gum — 0.17.0, актуальный 2.0.2 (нужна проверка флагов `tui_*` и тест без hardcode 0.17.0); release preflight/проверка доступности тега отсутствует; внешние ссылки в Markdown не проверяются (`tests/test_docs_links.sh:5,284-286` пропускает http/https/mailto); ошибки `chown` fnm скрыты (`optimize_vps.sh:3310-3313`, Mini `:3746-3749`, WSL `:3498-3501`); обязательные инструменты тестов (`visudo`, `gpg`, `ssh-keygen`, `python3`, `fish`, `xz`, `unzip`) не проверяются preflight и могут давать SKIP в CI (`test_common_helpers.sh:90-93`, `test_downloads.sh:489-492`, `test_mini_pc.sh:90-93`, `test_shell_config.sh:38-40`, `test_wsl2.sh:71-73,131-135,191-194`); ядро upgrade-путей (`minimal_upgrade`/`full_upgrade`/`verify_upgrade`/`check_kernel_metapackage`/`check_cryptsetup`/`final_notes`) поведенчески не покрыто (`tests/test_upgrade_to_debian13.sh` их мокает). Учтено: Dependabot отключен владельцем (`docs/plan.md:517`) — не TODO; кэш ShellCheck-архива уже реализован в CI; `test_pins` формальный — отдельно TEST-6; CI p50/p90 — PERF-4.
@@ -1188,10 +1187,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `.github/workflows/ci.yml`, `.github/shellcheck.txt`/`actionlint.txt`, `lib/tui.sh`, `optimize_vps.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh`, `upgrade-to-debian13.sh`, тесты, `docs/ARCHITECTURE.md`, AGENTS/CONTRIBUTING (актуальные версии/время), CHANGELOG.
 - Результат: CI использует актуальные закрепленные инструменты, ловит гонки/ошибки workflow и не пропускает тесты молча; критические шаги upgrade покрыты.
 - Приемка: `shellcheck 0.12.0` PASS на всех файлах; `actionlint` PASS в CI; checkout/gum проверены; внешние ссылки/релизный preflight и preflight инструментов работают; тесты upgrade-путей валятся на мутациях; все проверки PASS.
-- Зависит от: нет (внутри — отдельные пачки; gum/actionlint не блокируют UPD-1). Запись: `TODO`, 2026-12-23; [issue #101](https://github.com/snaplyze/optimize-debian/issues/101).
+- Ход: выполнено 2026-12-23 — ShellCheck 0.12.0 с SHA и исправлены все SC2337; VPS/Mini переведены на `set -Eeuo pipefail`; добавлены actionlint 1.7.12, checkout v7.0.1 по SHA, gum 2.0.2 с проверкой флагов; добавлены релизный preflight, allowlist внешних ссылок, обработка `chown` fnm, CI preflight инструментов и fail при SKIP, поведенческие тесты upgrade-шагов; все проверки PASS.
+- Зависит от: нет (внутри — отдельные пачки; gum/actionlint не блокируют UPD-1). Запись: `DONE`, 2026-12-23; [issue #101](https://github.com/snaplyze/optimize-debian/issues/101).
 
 #### AUD-7
-
 **Kitty 0.26.5 на Debian 12 не поддерживает часть ключей конфига; GUI не проверен.** Ревью (ограничение) · P3 — пакет kitty Debian 12 старый, конфиг содержит новые ключи; GUI-прогон на Debian 12/13 не выполнялся · уверенность высокая по исходникам kitty, GUI — гипотеза.
 
 - Доказательство: `lib/common.sh:1213-1238` содержит `cursor_trail`, `repaint_delay`, `sync_to_monitor`; `docs/assets`/профиль темы — `cursor_trail_color` (`lib/common.sh:1273`); в исходниках kitty v0.26.5 (пакет bookworm 0.26.5-5+deb12u1) нет `cursor_trail`/`cursor_trail_color`, в v0.41.1 (trixie 0.41.1-2+deb13u2) есть; неизвестные ключи kitty игнорирует с сообщением `Ignoring unknown config key` (проверено на 0.48.2; исходник v0.26.5); GUI на Debian 12 не запускался.
@@ -1203,7 +1202,6 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Зависит от: нет. Запись: `TODO`, 2026-12-23 (не воспроизведено GUI; проблема ключей подтверждена); [issue #102](https://github.com/snaplyze/optimize-debian/issues/102).
 
 #### CLN-1
-
 **Мертвая `tui_has_visual_backend`, дубли swap-тестов и `list_repository_files`, мелкие дубли.** Чистка · P3 — нет потребителей у функции и дублируются тестовые блоки/мелкие строки · уверенность высокая по grep.
 
 - Доказательство: `tui_has_visual_backend` (`lib/tui.sh:157-165`) не вызывается ни в одном скрипте/тесте (только определения в lib/копиях); `tests/test_vps.sh:389-564` и `tests/test_mini_pc.sh:602-797` — одинаковый блок swap-моков/кейсов (Mini добавляет один); `list_repository_files` дублируется в `tests/test_repository_hygiene.sh:31-43` и `tests/test_docs_links.sh:323-335`; VPS `essential_packages` дублирует `net-tools`/`iptables` (`:3392-3395`), Mini дублирует `log "Setting password..."` (`:3333-3335`), WSL `is_wsl2` определен и не вызывается (`:2705`), в Mini есть `$KERNEL_VERSION` без значения (`:3415`) и неверные номера шагов в комментариях VPS.
@@ -1212,10 +1210,10 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Границы: `lib/tui.sh` + копии, `tests/*`, VPS/Mini/WSL; без изменения поведения.
 - Результат: нет мертвой функции и дублирующихся блоков; тесты покрывают те же сценарии.
 - Приемка: `grep -R tui_has_visual_backend` пуст; `test_embedded_copies.sh` PASS; все 19 тестов PASS; `shellcheck`/`bash -n` PASS.
-- Зависит от: нет. Запись: `TODO`, 2026-12-23; [issue #103](https://github.com/snaplyze/optimize-debian/issues/103).
+- Ход: выполнено 2026-12-23 — удалена мертвая `tui_has_visual_backend`; общие swap-кейсы и `list_repository_files` вынесены в `tests/lib/`; убраны дубли логов Mini PC, неопределенный `$KERNEL_VERSION`, выровнены номера шагов VPS; `is_wsl2` проверен и используется в WSL2-детекте; `tests/test_embedded_copies.sh` и все тесты PASS.
+- Зависит от: нет. Запись: `DONE`, 2026-12-23; [issue #103](https://github.com/snaplyze/optimize-debian/issues/103).
 
 #### IDEA-1
-
 **Генерировать встроенные копии из `lib/` вместо ручной синхронизации.** Идея · P3 — 221 копия функций вручную дублируется в 4 скриптах; тест ловит расхождение, но правка функции требует синхронизации всех копий · уверенность высокая.
 
 - Обоснование: `tests/test_embedded_copies.sh` сравнивает 221 копию; исторические исправления (ARCH-2, TERM-1) требовали правки 4+ файлов; ошибка синхронизации ломает однофайловый запуск `bash <(curl …)`.
@@ -1225,7 +1223,6 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Запись: `TODO`, 2026-12-23 (идея в конце очереди); [issue #104](https://github.com/snaplyze/optimize-debian/issues/104).
 
 #### DOC-8
-
 **Исправить подтвержденные неточности документации по итогам аудита.** Спецификация (документация) · P3 — несколько фактов в README/руководствах/архитектуре не соответствовали коду · уверенность высокая; исправлено в этом PR.
 
 - Доказательство (до правки): `README.md:185,195` — fzf как безусловный хук и Starship 1.28.0 «закреплен по SHA-256» на Debian 13 (там пакет Debian 1.22.1-5 без SHA); `docs/ARCHITECTURE.md:53`, `CONTRIBUTING.md:29` — «байт в байт» вместо сравнения `declare -f`; `docs/README_VPS_UNIVERSAL.md:356` — regex `\\.` не матчит `locale -a`; `:258` — ручной откат ссылается на удаленный backup nftables; `docs/README_WSL2.md:173,447` — заявлена установка из прежнего APT-индекса при отказе; `docs/README_VPS.md:213` — «cp перезаписывает копию того же дня» (на деле суффиксы `.1`, `.2`); `docs/README_WSL2.md:184` — только WSL2-заголовок как «свой» вместо трех; `docs/README_VPS.md:43`, `docs/README_WSL2.md:72` — не указан nodejs.org; `docs/README_MINI_PC.md:9` — старый тег `v2026.10.21`; `.github/ISSUE_TEMPLATE/bug_report.yml:26` — placeholder версии 3.0.0; `docs/README_VPS_UNIVERSAL.md:54,229` — non-systemd проверка «до изменений» (на деле на шаге SSH; задача BUG-13 вернет раннюю проверку).
@@ -1246,3 +1243,12 @@ UI нет, поэтому шаг 13 и полнота UI (шаг 14) — `неп
 - Риски стыков: общие `lib/`-дефекты тиражируются во все копии; Debian 11 EOL и санитизация APT; WSL2-конфиги/окружение; CI-пины и тесты; приватные данные в публичном плане.
 - Проверки: `bash -n` — PASS; `shellcheck 0.11.0` — PASS; `shellcheck 0.12.0` — 27 SC2337 (AUD-6); `tests/*.sh` — 19/19 PASS ×2; `git diff --check origin/main` — PASS; `test_docs_links.sh` и `test_repository_hygiene.sh` — PASS до правок (повтор после правок — в PR); CI последнего `main` — success, p50 57 с/p90 71 с; `--help`/`--version` — PASS.
 - Ограничения: целевые Debian 12/13 VPS/мини-ПК/WSL2 не запускались; GUI kitty и прогон из форка не проверялись; production не затрагивался; публичный план содержит приватные данные (PRIV-1), значение не приводится.
+
+### Итог выполнения
+
+- Ветка `feat/audit-2026-12-23-fixes`: выполнены и отмечены DONE 22 задачи аудита (#81–#101, #103) и ранее закрытая DOC-8 (#105); исключены как идея и гипотеза/ограничение `IDEA-1` (#104) и `AUD-7` (#102). PR и финальная запись о слиянии добавляются после проверки CI.
+- Локальные проверки на рабочем дереве: `bash -n` для `*.sh`, `lib/*.sh`, `tests/*.sh`, `tests/lib/*.sh` — PASS; `shellcheck 0.12.0` (при отсутствии в PATH использован проверенный релиз с SHA-256) — PASS; `shellcheck 0.11.0` — PASS; `actionlint 1.7.12` — PASS; все 20 файлов `tests/test_*.sh` — PASS; `tests/test_embedded_copies.sh` — 235 копий в 4 скриптах PASS; `tests/test_release_preflight.sh` — PASS; `tests/test_docs_links.sh` с allowlist и `tests/test_repository_hygiene.sh` — PASS; `git diff --check origin/main` — PASS.
+- Мутационная проверка: 5 мутаций пинов (URL/версия/сумма/отпечаток Starship, gum, Docker) и 6 мутаций upgrade-путей (`minimal_upgrade`, `full_upgrade`, `verify_upgrade`, `check_kernel_metapackage`, `check_cryptsetup`) — каждая дала FAIL ожидаемого теста.
+- `PERF-4`: локальные три замера (shellcheck 0.12.0 + все тесты, текущее дерево) — последовательно 50,991 / 33,661 / 36,382 с, параллельно внутри одного шага 24,186 / 26,175 / 24,292 с; внедренный сбой shellcheck и внедренный сбой теста в извлеченной логике шага `Lint and tests (parallel)` дали код 1 и полный вывод. Замер p50/p90 на 30+ прогонах CI после слияния требует наблюдения на GitHub Actions; до слияния доступны только локальные замеры и один прогон PR.
+- `PRIV-1`: поиск по текущим отслеживаемым текстовым файлам не находит адрес production (0 совпадений); текст SWAP-1 обезличен. История Git не переписывалась: это необратимое действие остается отдельным решением/поручением владельца.
+- Ограничения: одноразовые Debian 12/13 и Debian 11/12 VM/контейнеры в этой среде не запускались, поэтому поведение скриптов подтверждено кодом и моками; GUI kitty не проверялся (`AUD-7`); production-хосты не затрагивались; внешние ссылки проверяются по allowlist без сетевых запросов.

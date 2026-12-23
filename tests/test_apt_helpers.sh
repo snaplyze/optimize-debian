@@ -137,7 +137,12 @@ pkg="${!#}"
 [ -e "$state/dpkg_versions" ] || exit 1
 version="$(awk -v p="$pkg" '$1 == p { print $2 }' "$state/dpkg_versions")"
 [ -n "$version" ] || exit 1
-printf '%s' "$version"
+status="install ok installed"
+if [ -e "$state/dpkg_statuses" ]; then
+    status="$(awk -F'|' -v p="$pkg" '$1 == p { print $2; exit }' "$state/dpkg_statuses")"
+    [ -n "$status" ] || exit 1
+fi
+printf '%s\t%s' "$status" "$version"
 EOF
     chmod +x "$MOCK_BIN/apt-get" "$MOCK_BIN/apt-cache" "$MOCK_BIN/dpkg-query"
 }
@@ -413,6 +418,7 @@ test_enrich_apt_components() {
 
     # The source cannot be read (as root every file is readable, so the case needs a user).
     if [ "$(id -u)" -eq 0 ]; then
+        [ -z "${CI:-}" ] || fail "unreadable APT source case must not be skipped in CI"
         printf 'SKIP: unreadable APT source case: running as root\n'
     else
         : > "$MSGS"
@@ -458,7 +464,7 @@ test_lock_timeout_option_and_no_fuser() {
         esac
     done < "$APT_LOG"
     grep -qx noninteractive "$MOCK_STATE/frontend.log" || fail "apt-get must run with DEBIAN_FRONTEND=noninteractive"
-    if grep -vx noninteractive "$MOCK_STATE/frontend.log" | grep -q .; then
+    if grep -q . <<<"$(grep -vx noninteractive "$MOCK_STATE/frontend.log" || true)"; then
         fail "every apt-get call must run noninteractive: $(cat "$MOCK_STATE/frontend.log")"
     fi
 
@@ -499,9 +505,9 @@ test_update_waits_for_dpkg_lock() {
     # not take that lock and would break the download of another running installation.
     reset_state
     common_apt_update "ordering" || fail "refresh failed"
-    grep -n . "$APT_LOG" | sed -n '1p' | grep -q -- "DPkg::Lock::Timeout=300 .* install -y$" || \
+    grep -q -- "DPkg::Lock::Timeout=300 .* install -y$" <<<"$(grep -n . "$APT_LOG" | sed -n '1p' || true)" || \
         fail "the dpkg lock wait must come first: $(cat "$APT_LOG")"
-    grep -n . "$APT_LOG" | sed -n '2p' | grep -q -- " update$" || \
+    grep -q -- " update$" <<<"$(grep -n . "$APT_LOG" | sed -n '2p' || true)" || \
         fail "apt-get update must follow the lock wait: $(cat "$APT_LOG")"
     [ "$(wc -l < "$APT_LOG")" = 2 ] || fail "wait and update expected: $(cat "$APT_LOG")"
 
@@ -575,6 +581,14 @@ test_install_from_release() {
     status="$(run_status common_install_from_release bookworm-backports kernel headers)"
     [ "$status" = 1 ] || fail "a failed installation must fail, got $status"
 
+    # The release does not provide the package at all: no success, status 1.
+    reset_state
+    printf 'kernel 2.0~bpo12+1\n' > "$MOCK_STATE/dpkg_versions"
+    printf 'kernel\n' > "$MOCK_STATE/unavailable_release"
+    status="$(run_status common_install_from_release bookworm-backports kernel)"
+    [ "$status" = 1 ] || fail "an unavailable package must fail the release install, got $status"
+    refute_msg "Packages installed successfully"
+
     status="$(run_status common_install_from_release bookworm-backports)"
     [ "$status" = 1 ] || fail "packages are required, got $status"
 }
@@ -593,6 +607,17 @@ test_package_installed_from() {
     printf 'headers 2.0~bpo12+1\n' > "$MOCK_STATE/dpkg_versions"
     if common_package_installed_from bookworm-backports kernel headers; then
         fail "a package that is not installed must not count as installed from the release"
+    fi
+
+    reset_state
+    printf 'kernel 2.0~bpo12+1\nheaders 2.0~bpo12+1\n' > "$MOCK_STATE/dpkg_versions"
+    printf 'kernel|deinstall ok config-files\n' > "$MOCK_STATE/dpkg_statuses"
+    if common_package_installed_from bookworm-backports kernel headers; then
+        fail "a config-files package must not count as installed"
+    fi
+    printf 'kernel|half-installed\n' > "$MOCK_STATE/dpkg_statuses"
+    if common_package_installed_from bookworm-backports kernel headers; then
+        fail "a half-installed package must not count as installed"
     fi
 
     printf 'kernel 1.0\n' > "$MOCK_STATE/dpkg_versions"

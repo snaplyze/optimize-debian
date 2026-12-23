@@ -139,6 +139,10 @@ test_authorized_keys_merge() {
             OPTIMIZE_SOURCE_ONLY=1
             source "$SCRIPT_ROOT/$SCRIPT_NAME"
             trap - ERR
+            ssh-keygen() {
+                [ "$1" = "-l" ] && [ "$2" = "-f" ] || return 2
+                grep -Eq "^ssh-ed25519 .+" "$3"
+            }
             keys="$TEST_TMP/$SCRIPT_NAME.authorized_keys"
             printf "%s\n" "ssh-ed25519 AAAA-existing old" > "$keys"
             chmod 644 "$keys"
@@ -165,6 +169,8 @@ test_project_conventions_contract() {
     # A text check (hygiene) of conventions from AGENTS.md "Key Patterns" that the scripts
     # apply in flat top-level steps, which tests cannot call without root.
     for script in "${SCRIPTS[@]}"; do
+        grep -Fxq 'set -Eeuo pipefail' "$ROOT_DIR/$script" || fail "$script must use set -Eeuo pipefail"
+
         grep -q 'net\.ipv4\.conf\.all\.rp_filter = 2' "$ROOT_DIR/$script" || fail "$script must keep net.ipv4.conf.all.rp_filter = 2"
         grep -q 'net\.ipv4\.conf\.default\.rp_filter = 2' "$ROOT_DIR/$script" || fail "$script must keep net.ipv4.conf.default.rp_filter = 2"
         grep -q 'common_render_docker_debian_source ' "$ROOT_DIR/$script" || fail "$script must render docker.sources with the shared helper"
@@ -197,8 +203,19 @@ test_flat_step_regression_contracts() {
     # value, a glob guard, a package name or a shell hook.
     # shellcheck disable=SC2016 # The contracts are literal script text, not expansions.
     local contracts=(
-        'optimize_vps.sh|install_fnm_for_user root || warn'
+        'optimize_vps.sh|install_fnm_for_user root || { warn'
         'optimize_mini_pc.sh|install_fnm_for_user root || warn'
+        'optimize_vps.sh|common_packages_installed "$KERNEL_PKG" "$HEADERS_PKG"'
+        'optimize_vps.sh|common_validate_admin_account "$NEW_USER"'
+        'optimize_mini_pc.sh|common_validate_admin_account "$NEW_USER"'
+        'optimize_vps_universal.sh|common_validate_admin_account "$TARGET_USER"'
+        'optimize_vps_universal.sh|common_is_valid_ssh_public_key "$2"'
+        'optimize_mini_pc.sh|common_packages_installed "$KERNEL_PKG" "$HEADERS_PKG"'
+        'optimize_vps.sh|common_packages_installed "${docker_packages[@]}"'
+        'optimize_mini_pc.sh|common_packages_installed "${docker_packages[@]}"'
+        'optimize_wsl2.sh|common_packages_installed "${docker_packages[@]}"'
+        'optimize_vps.sh|common_packages_installed sudo'
+        'optimize_mini_pc.sh|common_packages_installed sudo'
         'optimize_wsl2.sh|gpu_status_wsl || true'
         'optimize_vps.sh|MAX_BUFFER=67108864'
         'optimize_vps.sh|common_safe_install linux-cpupower'
@@ -411,12 +428,73 @@ test_wsl_apt_update_check() {
     '
 }
 
+# install_fnm_for_user must not report success when the child installer fails, the binary is
+# missing or the files cannot be chowned to the user.
+test_fnm_install_checks_status_and_chown() {
+    local script
+    for script in optimize_vps.sh optimize_mini_pc.sh optimize_wsl2.sh; do
+        SCRIPT_ROOT="$ROOT_DIR" SCRIPT_NAME="$script" TEST_TMP="$TEST_TMP" bash -c '
+            set -euo pipefail
+            OPTIMIZE_SOURCE_ONLY=1
+            source "$SCRIPT_ROOT/$SCRIPT_NAME"
+            trap - ERR
+            log() { printf "LOG: %s\n" "$1"; }
+            warn() { printf "WARN: %s\n" "$1"; }
+            error() { printf "ERROR: %s\n" "$1"; }
+            T="$TEST_TMP/fnm-${SCRIPT_NAME%.sh}"
+            mkdir -p "$T"
+            common_user_home() { printf "%s\n" "$T/home"; }
+            common_temp_dir() {
+                local __var="$1" __dir
+                __dir="$(mktemp -d "$T/fnm.XXXXXX")"
+                printf -v "$__var" "%s" "$__dir"
+            }
+            common_fetch_pinned_binary() {
+                printf "#!/bin/sh\n" > "$2/fnm"
+                chmod +x "$2/fnm"
+            }
+            run_status() { set +e; ( set -e; "$@" ) > "$T/out" 2>&1; RC=$?; set -e; }
+            fresh() { rm -rf "$T/home"; mkdir -p "$T/home"; }
+
+            # The child installer fails: status 1, no success message.
+            fresh
+            bash() { return 1; }
+            run_status install_fnm_for_user root
+            [ "$RC" -ne 0 ] || { printf "FAIL: %s: a failed fnm child must fail\n" "$SCRIPT_NAME" >&2; exit 1; }
+            ! grep -Fq "fnm installed successfully" "$T/out" || { printf "FAIL: %s: failed fnm logged success\n" "$SCRIPT_NAME" >&2; exit 1; }
+            grep -Fq "fnm/Node installation failed" "$T/out" || { printf "FAIL: %s: failed fnm was not reported: %s\n" "$SCRIPT_NAME" "$(cat "$T/out")" >&2; exit 1; }
+
+            # The child succeeds and leaves the binary, but chown fails: status 1, no success.
+            fresh
+            bash() {
+                mkdir -p "$2/.local/share/fnm"
+                printf "#!/bin/sh\n" > "$2/.local/share/fnm/fnm"
+                chmod +x "$2/.local/share/fnm/fnm"
+                return 0
+            }
+            chown() { return 1; }
+            run_status install_fnm_for_user root
+            [ "$RC" -ne 0 ] || { printf "FAIL: %s: chown failure must fail fnm install\n" "$SCRIPT_NAME" >&2; exit 1; }
+            ! grep -Fq "fnm installed successfully" "$T/out" || { printf "FAIL: %s: chown failure logged success\n" "$SCRIPT_NAME" >&2; exit 1; }
+            grep -Fq "Could not change ownership" "$T/out" || { printf "FAIL: %s: chown failure was not reported: %s\n" "$SCRIPT_NAME" "$(cat "$T/out")" >&2; exit 1; }
+
+            # Success after the binary exists and ownership is set.
+            fresh
+            chown() { return 0; }
+            run_status install_fnm_for_user root
+            [ "$RC" -eq 0 ] || { printf "FAIL: %s: successful fnm install returned %s: %s\n" "$SCRIPT_NAME" "$RC" "$(cat "$T/out")" >&2; exit 1; }
+            grep -Fq "fnm installed successfully" "$T/out" || { printf "FAIL: %s: successful fnm install was not logged: %s\n" "$SCRIPT_NAME" "$(cat "$T/out")" >&2; exit 1; }
+        '
+    done
+}
+
 main() {
     test_supported_debian_versions
     test_wsl_release_helpers
     test_wsl_fetch_package_resolver
     test_wsl_cuda_toolkit_package_resolver
     test_authorized_keys_merge
+    test_fnm_install_checks_status_and_chown
     test_project_conventions_contract
     test_flat_step_regression_contracts
     test_forbidden_patterns_hygiene

@@ -13,7 +13,7 @@
 ## Окружение
 
 - bash 5 (проверки описаны для bash 5.3).
-- shellcheck 0.11.0: версия закреплена в `.github/shellcheck.txt`, CI ставит именно ее. Другая версия может дать другие предупреждения.
+- shellcheck 0.12.0 и actionlint 1.7.12: версии закреплены в `.github/shellcheck.txt` и `.github/actionlint.txt`, CI ставит именно их. Другая версия может дать другие предупреждения.
 - git и coreutils.
 
 ## Правило безопасности
@@ -34,7 +34,7 @@
 
 | Файл | Shebang и режим | Вывод |
 |---|---|---|
-| `optimize_vps.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh` | `#!/bin/bash`, `set -e` или `set -Eeuo pipefail` | `log`, `warn`, `error`, `info`, `progress`, `section` |
+| `optimize_vps.sh`, `optimize_mini_pc.sh`, `optimize_wsl2.sh` | `#!/bin/bash`, `set -Eeuo pipefail` | `log`, `warn`, `error`, `info`, `progress`, `section` |
 | `optimize_vps_universal.sh` | `#!/usr/bin/env bash`, `set -Eeuo pipefail` | единые помощники чистого вывода, флаги без интерактивного меню |
 | `upgrade-to-debian13.sh` | `#!/usr/bin/env bash`, `set -euo pipefail` | `log`, `warn`, `err` |
 
@@ -68,8 +68,8 @@
 Полная проверка — из корня репозитория и не от root (иначе `tests/test_root_privileges_check.sh` пропускается), около 10 секунд:
 
 ```bash
-bash -c 'for f in *.sh lib/*.sh tests/*.sh; do bash -n "$f" || exit 1; done'
-shellcheck -- *.sh lib/*.sh tests/*.sh
+bash -c 'for f in *.sh lib/*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f" || exit 1; done'
+shellcheck -- *.sh lib/*.sh tests/*.sh tests/lib/*.sh
 bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'
 git diff --check origin/main
 ```
@@ -96,8 +96,8 @@ docs: update CUDA install notes in README_WSL2.md
 
 ## CI и вклад из форка
 
-Проверка `checks` (`.github/workflows/ci.yml`) выполняет первые три команды полной проверки (синтаксис, shellcheck, тесты) на self-hosted раннере владельца; пробелы в конце строк, ссылки и версии проверяют тесты внутри шага Tests. Репозиторий публичный, поэтому на этот раннер идут только push владельца и его PR из веток этого репозитория. У PR из форка задание `checks` попадает на hosted-раннер и падает на первом шаге, до checkout: недоверенный код не исполняется.
+Проверка `checks` (`.github/workflows/ci.yml`) выполняет первые три команды полной проверки (синтаксис, actionlint, shellcheck и тесты; Lint и Tests идут параллельно) на self-hosted раннере владельца; preflight проверяет инструменты и non-root, а любой `SKIP:` в тестах считается ошибкой. Пробелы в конце строк, ссылки, внешний allowlist и версии проверяют тесты. Репозиторий публичный, поэтому на этот раннер идут только push владельца и его PR из веток этого репозитория. У PR из форка задание `checks` попадает на hosted-раннер и падает на первом шаге, до checkout: недоверенный код не исполняется.
 
 Это ожидаемо, а не ошибка вашего PR. Владелец переносит вклад в ветку репозитория, проверяет его там и сливает. Чтобы ускорить ревью, приложите вывод четырех команд полной проверки с вашей машины.
 
-Выпуски (теги `vГГГГ.ММ.ДД` и GitHub Release) делает владелец; в PR их создавать не нужно.
+Выпуски (теги `vГГГГ.ММ.ДД` и GitHub Release) делает владелец; в PR их создавать не нужно. Для проверки опубликованного тега используйте `bash tests/test_release_preflight.sh --tag <тег>`.
