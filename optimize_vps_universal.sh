@@ -2091,6 +2091,9 @@ ADDUSER_BIN="/usr/sbin/adduser"
 # The hardening drop-in sorts before other drop-ins; earlier versions of the Amnezia profile
 # wrote 00-amnezia-host-hardening.conf and 99-amnezia-host-hardening.conf.
 SSH_HARDENING_DROPIN="/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf"
+SSHD_CONFIG_DIR="/etc/ssh"
+SSHD_CONFIG_FILE="/etc/ssh/sshd_config"
+SSHD_CONFIG_SEEN_FILES=()
 SSH_ROLLBACK_ACTIVE=false
 SSH_ROLLBACK_BACKUP=""
 SSH_ROLLBACK_LEGACY_PAIRS=()
@@ -3467,6 +3470,105 @@ ssh_socket_active_or_enabled() {
     systemctl is-active --quiet ssh.socket 2>/dev/null || systemctl is-enabled --quiet ssh.socket 2>/dev/null
 }
 
+# Splits sshd_config arguments into SSHD_CONFIG_ARGS, honoring double quotes.
+sshd_split_config_args() {
+    local text="$1" char token="" quote="" i
+
+    SSHD_CONFIG_ARGS=()
+    for ((i = 0; i < ${#text}; i++)); do
+        char="${text:i:1}"
+        if [ -n "$quote" ]; then
+            if [ "$char" = "$quote" ]; then
+                quote=""
+            else
+                token+="$char"
+            fi
+        else
+            case "$char" in
+            ' ' | $'\t')
+                if [ -n "$token" ]; then
+                    SSHD_CONFIG_ARGS+=("$token")
+                    token=""
+                fi
+                ;;
+            '"') quote="$char" ;;
+            *) token+="$char" ;;
+            esac
+        fi
+    done
+    [ -z "$token" ] || SSHD_CONFIG_ARGS+=("$token")
+}
+
+# Prints active ListenAddress values from sshd_config and its Include files as "<file>\t<value>".
+# sshd -T on OpenSSH 10 prints the implicit wildcard addresses even when ListenAddress is not
+# configured, so only directives in the configuration files identify an explicit listener port.
+# Include paths without a leading slash are relative to SSHDIR (/etc/ssh), as sshd_config(5).
+sshd_collect_listen_addresses() {
+    local config="$1" line keyword rest pattern include_file seen value
+    local -a include_patterns=()
+
+    [ -f "$config" ] || return 0
+    for seen in ${SSHD_CONFIG_SEEN_FILES[@]+"${SSHD_CONFIG_SEEN_FILES[@]}"}; do
+        [ "$seen" != "$config" ] || return 0
+    done
+    SSHD_CONFIG_SEEN_FILES+=("$config")
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in '' | '#'*) continue ;; esac
+        keyword="${line%%[[:space:]=]*}"
+        [ -n "$keyword" ] || continue
+        rest="${line:${#keyword}}"
+        rest="${rest#"${rest%%[![:space:]]*}"}"
+        if [[ "$rest" == =* ]]; then
+            rest="${rest#=}"
+            rest="${rest#"${rest%%[![:space:]]*}"}"
+        fi
+        case "${keyword,,}" in
+        listenaddress)
+            sshd_split_config_args "$rest"
+            if [ "${#SSHD_CONFIG_ARGS[@]}" -gt 0 ]; then
+                value="${SSHD_CONFIG_ARGS[0]}"
+                [ -n "$value" ] && printf '%s\t%s\n' "$config" "$value"
+            fi
+            ;;
+        include)
+            sshd_split_config_args "$rest"
+            include_patterns=("${SSHD_CONFIG_ARGS[@]}")
+            for pattern in "${include_patterns[@]}"; do
+                case "$pattern" in
+                /*) ;;
+                *) pattern="$SSHD_CONFIG_DIR/$pattern" ;;
+                esac
+                while IFS= read -r include_file; do
+                    [ -n "$include_file" ] || continue
+                    sshd_collect_listen_addresses "$include_file"
+                done < <(compgen -G "$pattern" | sort)
+            done
+            ;;
+        esac
+    done <"$config"
+}
+
+# Prints active ListenAddress directives whose explicit port differs from <expected-port>.
+sshd_explicit_listen_conflicts() {
+    local config="$1" expected_port="$2" file value port
+
+    SSHD_CONFIG_SEEN_FILES=()
+    while IFS=$'\t' read -r file value; do
+        [ -n "$value" ] || continue
+        port=""
+        if [[ "$value" =~ ^\[[^]]+\]:([0-9]+)$ ]]; then
+            port="${BASH_REMATCH[1]}"
+        elif [[ "$value" =~ ^[^:]+:([0-9]+)$ ]]; then
+            port="${BASH_REMATCH[1]}"
+        fi
+        if [ -n "$port" ] && [ "$port" != "$expected_port" ]; then
+            printf '%s: ListenAddress %s\n' "$file" "$value"
+        fi
+    done < <(sshd_collect_listen_addresses "$config")
+}
+
 preflight_system_checks() {
     if ! common_systemd_running && [ "$SSH_PORT" != "$(current_ssh_port)" ]; then
         error "systemd is not available, so the SSH service cannot be restarted to move it to port ${SSH_PORT}"
@@ -3478,16 +3580,17 @@ preflight_system_checks() {
         error "Keep the current port or configure an ssh.socket override manually before changing it"
         exit 1
     fi
-    local sshd_dump explicit_ports
-    if ! sshd_dump="$(sshd -T 2>/dev/null)"; then
+    local explicit_ports
+    if ! sshd -T >/dev/null 2>&1; then
         error "sshd -T failed; cannot verify the SSH port before making changes"
         exit 1
     fi
-    explicit_ports="$(awk '$1 == "listenaddress" { print $2 }' <<<"$sshd_dump" | awk -v p="$SSH_PORT" '
-        /:[0-9]+$/ { n = split($0, a, ":"); if (a[n] != p) print $0 }
-    ')"
+    explicit_ports="$(sshd_explicit_listen_conflicts "$SSHD_CONFIG_FILE" "$SSH_PORT")"
     if [ -n "$explicit_ports" ]; then
-        error "sshd ListenAddress sets another port; refusing to change --ssh-port: ${explicit_ports}"
+        error "sshd ListenAddress sets another port; refusing to change --ssh-port:"
+        while IFS= read -r line; do
+            [ -z "$line" ] || printf '  %s\n' "$line" >&2
+        done <<<"$explicit_ports"
         exit 1
     fi
 }

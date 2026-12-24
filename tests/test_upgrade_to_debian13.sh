@@ -821,6 +821,22 @@ test_handle_held_packages_saves_and_restores_holds() {
     assert_out_has "Hold-пакеты восстановлены" "hold save and restore"
 }
 
+test_init_logging_success_keeps_exit_code() {
+    new_tmp
+    local rc=0
+    LOG_DIR="$TMP/log" LOG_FILE="$TMP/log/upgrade.log" BKP_DIR="$TMP/bkp" SCRIPT_ROOT="$ROOT_DIR" \
+        bash -c '
+        set -euo pipefail
+        source "$SCRIPT_ROOT/upgrade-to-debian13.sh"
+        init_logging
+        log "success line"
+        exit 0
+    ' >"$TMP/out" 2>&1 || rc=$?
+    [[ $rc -eq 0 ]] || fail "successful init_logging must exit 0, got $rc: $(cat "$TMP/out")"
+    grep -q "success line" "$TMP/log/upgrade.log" || fail "success log missing: $(cat "$TMP/out")"
+    ! grep -q "Скрипт завершился с ошибкой" "$TMP/out" || fail "success must not print a failure hint"
+}
+
 test_held_packages_restored_when_upgrade_fails() {
     new_tmp
     local rc=0
@@ -1712,6 +1728,7 @@ main() {
     test_help_prints_version
     test_two_hop_no_reboot_requires_explicit_flag_in_auto_mode
     test_ssh_health_skips_inactive_local_ssh_service
+    test_init_logging_success_keeps_exit_code
     test_ensure_remote_openssh_is_current_accepts_newer_installed_version
     test_ensure_remote_openssh_is_current_updates_older_installed_versions
     test_disk_space_checks_separate_mountpoints
