@@ -134,7 +134,7 @@ cleanup_logging() {
     if [[ -n "${TEE_PID:-}" ]]; then
         while kill -0 "$TEE_PID" 2>/dev/null && ((attempts < 10)); do
             sleep 0.1
-            ((attempts++))
+            attempts=$((attempts + 1))
         done
         kill "$TEE_PID" 2>/dev/null || true
         wait "$TEE_PID" 2>/dev/null || true

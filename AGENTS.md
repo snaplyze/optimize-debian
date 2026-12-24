@@ -87,6 +87,7 @@ There is no automated coverage gate. Minimum validation for every change:
 - Run `shellcheck` on the edited script.
 - Exercise the changed code path in the correct target environment: VPS, Mini PC, WSL2, or a Debian upgrade lab. Prefer a VM, VPS snapshot, or fresh WSL2 instance, for example `chmod +x ./optimize_wsl2.sh && sudo ./optimize_wsl2.sh` on a disposable Debian 12/13 environment.
 - For upgrade logic, validate on disposable Debian 11/12 systems and confirm backup/log paths such as `/root/upgrade-backup-*` and `/var/log/debian-upgrade/`.
+- Одноразовые Debian-контейнеры и ВМ разрешены для живых проверок, если среда их предоставляет (Docker/Podman, libvirt/QEMU): Debian 12/13 для `optimize_*.sh` и Debian 11/12 для `upgrade-to-debian13.sh`. Используй уникальные имена, не трогай существующие контейнеры и ВМ пользователя, запускай скрипты от root только внутри одноразовой цели и после тестирования удаляй все созданные контейнеры, ВМ, диски, тома, образы и временные файлы; если удалить нельзя, явно зафиксируй это в отчете.
 
 Document manual test notes when behavior depends on Debian 13, Docker, CUDA, kernel packages, SSH, or hardware-specific paths.
 

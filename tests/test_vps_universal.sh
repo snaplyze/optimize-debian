@@ -1130,20 +1130,61 @@ test_preflight_and_firewall_candidate() {
         current_ssh_port() { printf "22\n"; }
         common_systemd_running() { return 0; }
         SSH_PORT=2222
+        SSHD_CONFIG_FILE="$T/sshd_config"
+        printf "ListenAddress 0.0.0.0:22\nListenAddress [::]:22\n" > "$SSHD_CONFIG_FILE"
         systemctl() { return 1; }
-        sshd() { printf "listenaddress 0.0.0.0:22\n"; }
+        sshd() { printf "port 22\nlistenaddress [::]:22\nlistenaddress 0.0.0.0:22\n"; }
         run_status preflight_system_checks
         assert_failed "explicit ListenAddress on another port must block port change"
         assert_out "ListenAddress sets another port" "ListenAddress refusal message"
+        assert_out "ListenAddress 0.0.0.0:22" "ListenAddress refusal must name the directive"
     '
     run_case '
         current_ssh_port() { printf "22\n"; }
         common_systemd_running() { return 0; }
         SSH_PORT=2222
+        SSHD_CONFIG_FILE="$T/sshd_config"
+        printf "ListenAddress 0.0.0.0:2222\n" > "$SSHD_CONFIG_FILE"
         systemctl() { return 1; }
-        sshd() { printf "listenaddress 0.0.0.0:2222\n"; }
+        sshd() { printf "port 22\n"; }
         run_status preflight_system_checks
         assert_rc 0 "ListenAddress matching the new port must pass"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        SSHD_CONFIG_FILE="$T/sshd_config"
+        printf "#ListenAddress 0.0.0.0\nPort 22\n" > "$SSHD_CONFIG_FILE"
+        systemctl() { return 1; }
+        sshd() { printf "port 22\nlistenaddress [::]:22\nlistenaddress 0.0.0.0:22\n"; }
+        run_status preflight_system_checks
+        assert_rc 0 "OpenSSH 10 default listenaddress output must not block a port change"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        SSHD_CONFIG_FILE="$T/ssh/sshd_config"
+        mkdir -p "$T/ssh/sshd_config.d"
+        printf "Include sshd_config.d/*.conf\n" > "$SSHD_CONFIG_FILE"
+        printf "ListenAddress 127.0.0.1:2200\n" > "$T/ssh/sshd_config.d/10-listen.conf"
+        systemctl() { return 1; }
+        sshd() { printf "port 22\n"; }
+        run_status preflight_system_checks
+        assert_failed "conflicting ListenAddress in an Include file must block port change"
+        assert_out "10-listen.conf" "Include conflict must name the included file"
+    '
+    run_case '
+        current_ssh_port() { printf "22\n"; }
+        common_systemd_running() { return 0; }
+        SSH_PORT=2222
+        SSHD_CONFIG_FILE="$T/sshd_config"
+        printf "ListenAddress 0.0.0.0\nListenAddress ::\n" > "$SSHD_CONFIG_FILE"
+        systemctl() { return 1; }
+        sshd() { printf "port 22\n"; }
+        run_status preflight_system_checks
+        assert_rc 0 "ListenAddress without a port follows the new Port"
     '
     run_case '
         NFTABLES_CONF="$T/etc/nftables.conf"
@@ -1555,6 +1596,7 @@ test_ssh_hardening_removes_legacy_amnezia_dropins() {
 test_product_paths_default_to_system_locations() {
     run_case '
         [ "$SSH_HARDENING_DROPIN" = "/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf" ] || die "SSH drop-in path changed"
+        [ "$SSHD_CONFIG_FILE" = "/etc/ssh/sshd_config" ] || die "sshd_config path changed"
         [ "${SSH_LEGACY_HARDENING_DROPINS[0]}" = "/etc/ssh/sshd_config.d/00-amnezia-host-hardening.conf" ] || die "legacy 00 drop-in path changed"
         [ "${SSH_LEGACY_HARDENING_DROPINS[1]}" = "/etc/ssh/sshd_config.d/99-amnezia-host-hardening.conf" ] || die "legacy 99 drop-in path changed"
         [ "$ADDUSER_BIN" = "/usr/sbin/adduser" ] || die "adduser path changed"
