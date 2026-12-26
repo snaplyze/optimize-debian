@@ -33,5 +33,5 @@
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — проверки перед PR, правило копий `lib/`, коммиты и PR, вклад из форков.
 - [SECURITY.md](../SECURITY.md) — поддерживаемые версии и как сообщить об уязвимости.
 - [CHANGELOG.md](../CHANGELOG.md) — история изменений по выпускам.
-- [plan.md](plan.md) — реестр задач и запись хода работ; GitHub Issues — его копия.
+- [GitHub Issues](https://github.com/snaplyze/optimize-debian/issues) — единственный источник задач, аудитов, идей, гипотез и хода работ; локальные планы в репозитории не ведутся.
 - [AGENTS.md](../AGENTS.md) — правила репозитория для участников и агентов.

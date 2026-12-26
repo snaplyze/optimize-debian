@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Опишите задачу, а не только решение: так проще оценить, подходит ли изменение проекту. Правила участия: [CONTRIBUTING.md](https://github.com/snaplyze/optimize-debian/blob/main/CONTRIBUTING.md).
+        Опишите задачу, а не только решение: так проще оценить, подходит ли изменение проекту. Правила участия: [CONTRIBUTING.md](https://github.com/snaplyze/optimize-debian/blob/main/CONTRIBUTING.md). Задачи, идеи и гипотезы ведутся только в GitHub Issues; локальные планы и аудиты в репозитории не создаются.
   - type: textarea
     id: problem
     attributes:
