@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Вся документация](README.md)
 
-Как устроены скрипты, библиотека `lib/`, тесты, CI и выпуски. Для участников: правила вклада (проверки перед PR, коммиты, PR, форки) описаны в [CONTRIBUTING.md](../CONTRIBUTING.md), правила репозитория — в [AGENTS.md](../AGENTS.md). Все факты ниже взяты из кода; при расхождении прав код.
+Как устроены скрипты, библиотека `lib/`, тесты, CI и выпуски. Для участников: правила вклада (проверки перед PR, коммиты, PR, форки) описаны в [CONTRIBUTING.md](../CONTRIBUTING.md), правила репозитория — в [AGENTS.md](../AGENTS.md). Все факты ниже взяты из кода; при расхождении прав код. Задачи, аудиты, идеи и ход работ ведутся только в GitHub Issues и вехах репозитория; локальных планов и журналов в репозитории нет.
 
 ## Содержание
 
@@ -28,7 +28,7 @@
 | `tests/*.sh` | Тесты на Bash, по одному файлу на тему; запускаются без root |
 | `tests/lib/*.sh` | Общие Bash-помощники тестов (`repository_files`, `swap_cases`), подключаются через `source` и не запускаются как отдельные тесты |
 | `tests/external-links.txt` | Allowlist внешних ссылок Markdown, проверяемый `tests/test_docs_links.sh` |
-| `docs/` | Руководства по скриптам, это описание, `plan.md` (реестр задач) |
+| `docs/` | Руководства по скриптам, это описание, оглавление и ассеты; локальных планов и аудитов нет — задачи и ход работ ведутся в GitHub Issues |
 | `.github/workflows/ci.yml` | Задание `checks`: синтаксис, shellcheck, тесты |
 | `.github/shellcheck.txt`, `.github/actionlint.txt` | Закрепленные релизы shellcheck и actionlint с SHA-256 архивов для CI |
 | `README.md`, `AGENTS.md`, `CLAUDE.md` | Обзор для пользователей; правила репозитория; `CLAUDE.md` подключает `AGENTS.md` |
@@ -162,7 +162,7 @@ bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'
 
 Файл `.github/workflows/ci.yml`, задание `checks`; запускается на push в `main` и на pull request. Новый push в PR отменяет прежний прогон (`concurrency`), у каждого коммита `main` свой прогон. `permissions: contents: read`.
 
-- **Раннер.** Self-hosted с метками `self-hosted, Linux, X64, fedora, project-optimize-debian` — только для push владельца и PR владельца из этого же репозитория (`runs-on` вычисляется по `github.actor`, `github.event.pull_request.user.login` и `head.repo.full_name`). Любой другой источник получает `ubuntu-latest`, где первый шаг `Trusted source` падает до checkout: недоверенный код не исполняется, а обязательная `checks` красная, а не пропущенная. PR из форка исполняет свой `ci.yml`, поэтому граница для форков — настройка репозитория «одобрение запусков для всех внешних участников»; запуск из форка не одобряется, вклад из форка владелец проверяет, перенеся его в ветку репозитория.
+- **Раннер.** Self-hosted с меткой `ci-linux` (GARM; ранее `fedora-mini-s`) — только для push владельца и PR владельца из этого же репозитория (`runs-on` вычисляется по `github.actor`, `github.event.pull_request.user.login` и `head.repo.full_name`). Любой другой источник получает `ubuntu-latest`, где первый шаг `Trusted source` падает до checkout: недоверенный код не исполняется, а обязательная `checks` красная, а не пропущенная. PR из форка исполняет свой `ci.yml`, поэтому граница для форков — настройка репозитория «одобрение запусков для всех внешних участников»; запуск из форка не одобряется, вклад из форка владелец проверяет, перенеся его в ветку репозитория.
 - **Шаги.** `Runner preflight` требует non-root, наличия обязательных инструментов и unprivileged user namespace для root-guard-теста; `actions/checkout` закреплен по SHA коммита v7.0.1 (`persist-credentials: false`); shellcheck и actionlint — релизы из `.github/shellcheck.txt` (`v0.12.0`) и `.github/actionlint.txt` (`v1.7.12`), архивы скачиваются с GitHub, сверяются с SHA-256 из файлов и распаковываются заново в temp задания; `actionlint` проверяет workflow с закрепленным shellcheck; затем `bash -n` по каждому файлу (`*.sh`, `lib/*.sh`, `tests/*.sh`, `tests/lib/*.sh`) и параллельный шаг `Lint and tests (parallel)`: `shellcheck -- *.sh lib/*.sh tests/*.sh tests/lib/*.sh` и `for t in tests/*.sh; do bash "$t" || exit 1; done` запускаются фоновыми процессами, оба дожидаются, вывод печатается, а любой `SKIP:` в тестах в CI считается ошибкой. Пробелы в конце строк во всех текстовых файлах дерева проверяет `tests/test_repository_hygiene.sh`. `timeout-minutes: 10`.
 - **Локально то же самое** — см. [CONTRIBUTING.md](../CONTRIBUTING.md).
 

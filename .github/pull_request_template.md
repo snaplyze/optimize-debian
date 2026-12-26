@@ -8,6 +8,8 @@
 
 Closes #
 
+<!-- Задача и ход работ — в GitHub Issues; локальные планы, аудиты и TODO в репозиторий не добавляйте. Если отдельной issue нет, заведите ее до PR. -->
+
 ## Затронутые скрипты
 
 <!-- optimize_vps.sh, optimize_vps_universal.sh, optimize_mini_pc.sh, optimize_wsl2.sh, upgrade-to-debian13.sh, lib/, tests/, docs/ -->
@@ -37,4 +39,5 @@ Closes #
 - [ ] `README.md` (таблица возможностей и версий)
 - [ ] `docs/` (руководство затронутого окружения; `docs/README_UPGRADE.md` при изменении обновления)
 - [ ] `CHANGELOG.md`
+- [ ] Задача и ход работ отражены в трекере; локальный план/аудит не добавлялся
 - [ ] Не требуется: <!-- почему -->
