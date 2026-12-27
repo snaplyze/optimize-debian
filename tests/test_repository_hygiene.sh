@@ -145,7 +145,7 @@ test_no_removed_vpn_brand() {
             fail "removed VPN brand still appears in $file"
         fi
         case "$file" in
-            *.sh|tests/*|docs/plan.md|CHANGELOG.md) continue ;;
+            *.sh|tests/*|CHANGELOG.md) continue ;;
         esac
         if LC_ALL=C grep -Iqi 'amnezia' "$ROOT_DIR/$file"; then
             fail "removed VPN profile or brand still appears in $file"
