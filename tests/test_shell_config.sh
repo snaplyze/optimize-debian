@@ -107,6 +107,26 @@ test_terminal_profile_render() {
     fi
 }
 
+test_kitty_config_uses_only_keys_supported_by_debian_kitty() {
+    local kitty theme fixture version keys key
+
+    kitty="$(common_render_kitty_config)" || fail "no kitty config"
+    theme="$(common_render_kitty_theme)" || fail "no kitty theme"
+    keys="$(printf '%s\n%s\n' "$kitty" "$theme" | awk '
+        /^[[:space:]]*#/ { next }
+        /^[[:space:]]*$/ { next }
+        { print $1 }
+    ' | grep -vxF 'include' | sort -u)"
+
+    for version in 0.26.5 0.41.1; do
+        fixture="$ROOT_DIR/tests/lib/kitty-options-$version.txt"
+        [ -s "$fixture" ] || fail "missing kitty option list for $version"
+        while IFS= read -r key; do
+            grep -qxF -- "$key" "$fixture" || fail "kitty $version does not support config key '$key'"
+        done <<<"$keys"
+    done
+}
+
 test_setup_writes_once() {
     local user group home="$TEST_DIR/home" starship_mtime
 
@@ -276,6 +296,7 @@ test_bash_step_follows_fish_step() {
 main() {
     test_profiles_render
     test_terminal_profile_render
+    test_kitty_config_uses_only_keys_supported_by_debian_kitty
     test_setup_writes_once
     test_symlinked_home_paths_are_rejected
     test_bash_step_follows_fish_step

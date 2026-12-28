@@ -1368,12 +1368,12 @@ background_opacity 1.0
 font_family JetBrainsMono Nerd Font Mono
 
 # Layout, ergonomics and 144 Hz rendering (LightGray square aesthetic).
+# Omitted to avoid unknown-key warnings: cursor_trail is missing in Debian 12 kitty 0.26.5, cursor_trail_color in Debian 12/13 (0.26.5/0.41.1).
 window_padding_width 8
 enable_audio_bell no
 scrollback_lines 20000
 confirm_os_window_close 0
 url_style straight
-cursor_trail 1
 repaint_delay 6
 sync_to_monitor yes
 
@@ -1417,7 +1417,6 @@ active_tab_foreground   #121416
 active_tab_background   #c9ced3
 inactive_tab_foreground #aeb4ba
 inactive_tab_background #1a1d20
-cursor_trail_color      #aeb4ba
 KITTY_THEME_EOF
 }
 # common_render_fontconfig: fontconfig aliases of the Noctalia LightGray terminal profile.
