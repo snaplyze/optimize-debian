@@ -1345,6 +1345,7 @@ test_configure_firewall_check_backup_and_rollback() {
         [ "$(grep -c "^-c -f " "$T/nft.log")" = 1 ] || die "nft -c -f must check the candidate once: $(cat "$T/nft.log")"
         grep -Eq "^-f $NFTABLES_CONF$" "$T/nft.log" || die "nft -f must apply the written config"
         assert_out "nftables rules applied" "success message"
+        assert_out "systemd is not available" "systemd absence warning"
         [ -z "$(find "$(dirname "$NFTABLES_CONF")" -name ".nftables-check.*" -print -quit)" ] || die "check temp file must be removed"
 
         # Failed check: the existing /etc/nftables.conf is not touched, no apply.
@@ -1369,6 +1370,104 @@ test_configure_firewall_check_backup_and_rollback() {
         [ "$(cat "$NFTABLES_CONF")" = "old rules" ] || die "failed apply must restore the old config"
         grep -Fq "Restored the previous nftables configuration" "$T/out" || die "restore must be reported"
         [ "$(grep -c "^-f $NFTABLES_CONF$" "$T/nft.log")" = 2 ] || die "old config must be re-applied after rollback: $(cat "$T/nft.log")"
+    '
+}
+
+test_configure_firewall_manages_nftables_service() {
+    run_case '
+        NFTABLES_CONF="$T/etc/nftables.conf"
+        mkdir -p "$(dirname "$NFTABLES_CONF")"
+        printf "old rules\n" > "$NFTABLES_CONF"
+        SSH_PORT=22; ALLOW_TCP=(); ALLOW_UDP=(); ALLOW_ESP=false; FORWARD=false; PROFILES=(); INSTALL_DOCKER=false
+        common_systemd_running() { return 0; }
+        nft() {
+            printf "%s\n" "$*" >> "$T/nft.log"
+            case "$1 $2" in
+                "-c -f") return 0 ;;
+                "-f "*) return 0 ;;
+            esac
+            [ "$1" = delete ] && return 0
+            return 0
+        }
+        systemctl() {
+            case "$*" in
+                "enable nftables.service")
+                    [ ! -e "$T/enable_fail" ] || { echo "enable failed" >&2; return 1; }
+                    : > "$T/enabled"
+                    ;;
+                "start nftables.service")
+                    [ ! -e "$T/start_fail" ] || { echo "start failed" >&2; return 1; }
+                    [ -e "$T/enabled" ] || return 1
+                    [ -e "$T/inactive_after_start" ] || : > "$T/active"
+                    ;;
+                "is-enabled --quiet nftables.service") [ -e "$T/enabled" ] ;;
+                "is-active --quiet nftables.service") [ -e "$T/active" ] ;;
+                *) return 1 ;;
+            esac
+        }
+
+        rm -f "$T/enabled" "$T/active"
+        run_status configure_firewall
+        assert_rc 0 "configure_firewall with systemd"
+        [ -e "$T/enabled" ] || die "nftables.service must be enabled"
+        [ -e "$T/active" ] || die "nftables.service must be started"
+        assert_out "nftables rules applied" "success message"
+        [ "$(cat "$NFTABLES_CONF")" != "old rules" ] || die "new rules must be written"
+
+        # A repeated run succeeds and keeps the service enabled and active.
+        run_status configure_firewall
+        assert_rc 0 "repeated configure_firewall with systemd"
+        [ -e "$T/enabled" ] && [ -e "$T/active" ] || die "repeated run must keep nftables.service enabled and active"
+
+        # Enable failure fails the firewall step and restores the previous config and rules.
+        printf "old rules\n" > "$NFTABLES_CONF"
+        rm -f "$T/enabled" "$T/active"
+        : > "$T/enable_fail"
+        : > "$T/nft.log"
+        run_status configure_firewall
+        assert_failed "enable failure must fail the firewall step"
+        assert_out "Could not enable nftables.service" "enable failure message"
+        assert_no_out "nftables rules applied" "enable failure must not report firewall success"
+        [ "$(cat "$NFTABLES_CONF")" = "old rules" ] || die "enable failure must restore the previous config"
+        [ "$(grep -c "^-f $NFTABLES_CONF$" "$T/nft.log")" = 2 ] || die "enable failure must re-apply the old config: $(cat "$T/nft.log")"
+
+        # Start failure fails the firewall step and restores the previous config and rules.
+        rm -f "$T/enable_fail"
+        : > "$T/enabled"
+        rm -f "$T/active"
+        : > "$T/start_fail"
+        : > "$T/nft.log"
+        printf "old rules\n" > "$NFTABLES_CONF"
+        run_status configure_firewall
+        assert_failed "start failure must fail the firewall step"
+        assert_out "Could not start nftables.service" "start failure message"
+        assert_no_out "nftables rules applied" "start failure must not report firewall success"
+        [ "$(cat "$NFTABLES_CONF")" = "old rules" ] || die "start failure must restore the previous config"
+        [ "$(grep -c "^-f $NFTABLES_CONF$" "$T/nft.log")" = 2 ] || die "start failure must re-apply the old config: $(cat "$T/nft.log")"
+
+        # A start that leaves the unit inactive is also a failure.
+        rm -f "$T/start_fail"
+        : > "$T/inactive_after_start"
+        rm -f "$T/active"
+        : > "$T/nft.log"
+        printf "old rules\n" > "$NFTABLES_CONF"
+        run_status configure_firewall
+        assert_failed "inactive nftables.service must fail the firewall step"
+        assert_out "nftables.service is not active" "inactive service message"
+        assert_no_out "nftables rules applied" "inactive service must not report firewall success"
+        [ "$(cat "$NFTABLES_CONF")" = "old rules" ] || die "inactive service must restore the previous config"
+        [ "$(grep -c "^-f $NFTABLES_CONF$" "$T/nft.log")" = 2 ] || die "inactive service must re-apply the old config: $(cat "$T/nft.log")"
+
+        # Without a previous config, a service failure removes the new file and the applied table.
+        rm -f "$T/inactive_after_start" "$T/active" "$NFTABLES_CONF"
+        : > "$T/start_fail"
+        : > "$T/nft.log"
+        run_status configure_firewall
+        assert_failed "service failure without a previous config must fail the firewall step"
+        assert_out "Could not start nftables.service" "start failure message without a previous config"
+        assert_no_out "nftables rules applied" "service failure without a previous config must not report firewall success"
+        [ ! -e "$NFTABLES_CONF" ] || die "service failure without a previous config must remove the new file"
+        grep -Fq "delete table inet vps_universal" "$T/nft.log" || die "service failure without a previous config must remove the applied table: $(cat "$T/nft.log")"
     '
 }
 
@@ -1892,6 +1991,7 @@ main() {
     test_preflight_and_firewall_candidate
     test_firewall_rendering_rules
     test_configure_firewall_check_backup_and_rollback
+    test_configure_firewall_manages_nftables_service
     test_ssh_hardening_content_and_restart
     test_ssh_hardening_failures_rollback_restart
     test_ssh_hardening_firewall_rollback

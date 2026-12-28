@@ -51,7 +51,7 @@
 - Права root: обычный пользователь через `sudo` или root. `--help` и `--version` работают без root и ничего не меняют.
 - Целевой пользователь (оператор): `--user <name>` или `SUDO_USER` при запуске через `sudo`; `root` и системные учетные записи без login-shell отклоняются. От root без `sudo` нужен явный `--user`.
 - У целевого пользователя должен быть рабочий ключ SSH: `authorized_keys` с ключом (`ssh-*`, `ecdsa-*`, `sk-*`) или флаги `--ssh-public-key`/`--ssh-public-key-file` (формат проверяется `ssh-keygen -l -f`). Без ключа скрипт останавливается до закалки SSH. Для нового пользователя нужен `--create-user` и источник ключей. Путь `authorized_keys` и `.bashrc` с символическими ссылками отклоняется.
-- systemd. Проверка выполняется до любых изменений: без systemd смена `--ssh-port` отклоняется сразу; при прежнем порте остальные шаги применяются, но перезапуск служб и включение `nftables.service` остаются ручными. Там же до изменений отклоняются активный/включенный `ssh.socket` при смене порта и явный `ListenAddress` с другим портом в `sshd_config` или подключенных `Include`-файлах (неявные адреса OpenSSH 10 из `sshd -T` не считаются явным `ListenAddress`).
+- systemd. Проверка выполняется до любых изменений: без systemd смена `--ssh-port` отклоняется сразу; при прежнем порте остальные шаги применяются, но перезапуск служб, включение и запуск `nftables.service` остаются ручными. Там же до изменений отклоняются активный/включенный `ssh.socket` при смене порта и явный `ListenAddress` с другим портом в `sshd_config` или подключенных `Include`-файлах (неявные адреса OpenSSH 10 из `sshd -T` не считаются явным `ListenAddress`).
 - `nft` из пакета `nftables`: скрипт проверяет конфигурацию `nft -c -f` до перезапуска SSH и еще раз до записи `/etc/nftables.conf`, затем применяет ее `nft -f`.
 - Свободное место на файловой системе `/` для автоматического swap: около 1,25 GiB при RAM до 1 GiB и 2,25 GiB при RAM 1–2 GiB (размер swap + 10% или 256 MiB, минимум 512 MiB). Если места меньше, авто-режим пропускает создание с предупреждением, явный `--swap-size-gb` завершается ошибкой.
 - Интернет к `deb.debian.org` и для `--docker` к `download.docker.com`.
@@ -227,7 +227,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 13. **Fail2Ban.** `/etc/fail2ban/jail.local`: `[DEFAULT]` `bantime = 3600`, `findtime = 600`, `maxretry = 5`, `backend = systemd`, `banaction = nftables-multiport`, `banaction_allports = nftables-allports`; `[sshd]` `enabled = true`, `port = <ssh-port>`, `maxretry = 3`, `bantime = 7200`. Если файл уже совпадает, он не перезаписывается; отличающийся сохраняется в `jail.local.backup.<дата_время>`. Служба включается и перезапускается, ошибки перезапуска не скрываются.
 14. **Лимит journald** (только `--journald-limit`). `/etc/systemd/journald.conf.d/00-journal-size.conf` с `SystemMaxUse=500M`, `SystemMaxFileSize=100M`, `RuntimeMaxUse=100M`; перезапуск `systemd-journald`.
 15. **Закалка SSH.** Пишется `/etc/ssh/sshd_config.d/00-vps-universal-hardening.conf`: `PermitRootLogin no`, `PasswordAuthentication no`, `PubkeyAuthentication yes`, `PermitEmptyPasswords no`, `KbdInteractiveAuthentication no`, `ChallengeResponseAuthentication no`, `X11Forwarding no`, `ClientAliveInterval 300`, `ClientAliveCountMax 2`, `MaxAuthTries 3`, `AllowUsers <пользователь>`, `Port <ssh-port>`. Прежний drop-in этого пути сохраняется во временный файл; прежние drop-in наших старых версий (только если они распознаны по заголовку или содержимому) временно сохраняются и удаляются. Затем `sshd -t`, сверка действующих значений через `sshd -T` (`common_sshd_effective_mismatches`) и перезапуск `ssh.service` (запасной `sshd.service`). При ошибке `sshd -t` или расхождении `sshd -T` прежние drop-in возвращаются, SSH не перезапускается; при ошибке перезапуска прежние drop-in возвращаются и SSH перезапускается со старой конфигурацией. После успешного перезапуска через `ss -ltn` проверяется фактическое прослушивание порта; без него drop-in откатывается и SSH перезапускается. Без systemd смена порта отклоняется в preflight до мутаций, а при том же порте drop-in пишется с предупреждением перезапустить SSH вручную. Перед закалкой `validate_firewall_candidate` проверяет конфиг nftables; если шаг nftables затем падает, drop-in SSH откатывается и SSH перезапускается.
-16. **nftables.** См. [Firewall nftables и профили](#firewall-nftables-и-профили). До шага SSH синтаксис кандидата уже проверен `nft -c -f`, а при ошибке применения прежний SSH drop-in откатывается.
+16. **nftables.** См. [Firewall nftables и профили](#firewall-nftables-и-профили). До шага SSH синтаксис кандидата уже проверен `nft -c -f`, а при ошибке применения или запуска службы прежний SSH drop-in откатывается.
 17. **Сводка.** Выводит выбранные профили, порты, forwarding, qdisc, swap, Docker, Backports, journald, TPROXY, таблицу nftables; напоминает перелогиниться для Docker и перезагрузиться после `--kernel-backports`.
 
 ## Firewall nftables и профили
@@ -235,8 +235,8 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 Скрипт использует только nftables. UFW и `iptables-legacy` не вызываются. Конфигурация пишется в `/etc/nftables.conf` и заменяет только таблицу `inet vps_universal`; таблицы других сервисов (например, Docker) не сбрасываются, потому что `flush ruleset` не используется.
 
 - Проверка: кандидат рендерится во временный файл рядом с `/etc/nftables.conf`, проверяется `nft -c -f`; при ошибке существующий `/etc/nftables.conf` не меняется.
-- Применение: прежний файл сохраняется во временный backup, новый атомарно переносится на место, выполняется `nft -f /etc/nftables.conf`. Если применение не удалось, файл восстанавливается из backup и прежняя конфигурация применяется снова; если прежнего файла не было, новый удаляется.
-- Загрузка: при systemd служба `nftables.service` включается для автозапуска.
+- Применение: прежний файл сохраняется во временный backup, новый атомарно переносится на место, выполняется `nft -f /etc/nftables.conf`. Если применение или запуск службы не удался, файл восстанавливается из backup и прежняя конфигурация применяется снова; если прежнего файла не было, новый удаляется, а загруженная таблица `inet vps_universal` снимается.
+- Служба: при systemd `nftables.service` включается, запускается и проверяется через `is-enabled`/`is-active` (для oneshot-юнита Debian — `active (exited)`), в том числе при повторном запуске. Ошибка `enable`/`start`/проверки состояния завершает шаг firewall с кодом 1, не выводит сообщение об успешном применении и откатывает конфигурацию; без systemd выводится предупреждение о ручном включении и запуске.
 - Цепочка `input`: политика `drop`; принимаются `lo`, `established,related`, `invalid` отбрасывается; ICMP (`ip protocol icmp accept`) и ICMPv6 (`meta l4proto ipv6-icmp accept`) для PMTU и NDP; SSH-порт; все порты из `--allow` и профилей; для IPsec — `meta l4proto esp accept`. Весь UDP никогда не открывается.
 - Цепочка `forward` (только при forwarding): политика `accept`, чтобы не ломать NAT приложений; явные `accept` для `wg*`, `tun*`, `tap*`, `docker0`, `br-*` в обе стороны и для established/related.
 - Цепочка `postrouting` (только при forwarding): `iifname { "wg*", "tun*", "tap*", "docker0", "br-*" } oifname != "lo" masquerade` — NAT для туннелей и контейнеров. Если вашему приложению нужны другие интерфейсы или правила forward, добавьте их отдельно: скрипт не угадывает имена интерфейсов VPN.
@@ -245,7 +245,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 
 ## Файлы, которые пишет скрипт
 
-«Как откатить» — ручные команды; скрипт сам откатывает SSH drop-in при ошибке шага SSH или шага nftables и восстанавливает `/etc/nftables.conf` при ошибке применения.
+«Как откатить» — ручные команды; скрипт сам откатывает SSH drop-in при ошибке шага SSH или шага nftables и восстанавливает `/etc/nftables.conf` при ошибке применения или запуска службы.
 
 | Путь | Что | Как откатить |
 |---|---|---|
@@ -255,7 +255,7 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 | `/etc/locale.gen` | строки `en_US.UTF-8 UTF-8`, `ru_RU.UTF-8 UTF-8` | удалить лишние строки и выполнить `locale-gen` |
 | `/etc/sysctl.d/99-vps-universal.conf` | адаптивный sysctl (см. таблицу выше) | `rm`, затем `sysctl --system`; значения в ядре держатся до перезагрузки или `sysctl -w` |
 | `/etc/modules-load.d/99-vps-universal.conf` | `tcp_bbr`, `tun`, `wireguard`, `nf_conntrack`; с `--tproxy` еще `nft_tproxy` | `rm`; модули выгрузятся после перезагрузки/вручную |
-| `/etc/nftables.conf` | таблица `inet vps_universal`: input drop, выбранные порты, forward/NAT при forwarding | вернуть снимок файла до запуска или удалить таблицу `nft delete table inet vps_universal`; временная копия прежнего файла хранится только до успешного применения; `systemctl disable --now nftables` при необходимости |
+| `/etc/nftables.conf` | таблица `inet vps_universal`: input drop, выбранные порты, forward/NAT при forwarding | вернуть снимок файла до запуска или удалить таблицу `nft delete table inet vps_universal`; временная копия прежнего файла хранится только до успешного завершения шага firewall; `systemctl disable --now nftables` при необходимости |
 | `/etc/fail2ban/jail.local`, `jail.local.backup.*` | джейл `sshd` с `backend = systemd` и nftables-действиями; копия при отличии | вернуть `.backup.*` или удалить, `systemctl restart fail2ban` |
 | `/etc/apt/apt.conf.d/50unattended-upgrades`, `20auto-upgrades` | автообновления только безопасности, без автоперезагрузки | удалить файлы или `apt-get purge unattended-upgrades` |
 | `/etc/systemd/journald.conf.d/00-journal-size.conf` | лимиты journald (только `--journald-limit`) | удалить, `systemctl restart systemd-journald` |
@@ -274,7 +274,9 @@ sudo ./optimize_vps_universal.sh --terminal --yes
 ```bash
 sudo sshd -t
 sudo sshd -T | grep -Ei '^(permitrootlogin|passwordauthentication|pubkeyauthentication|allowusers|port) '
-sudo systemctl status ssh fail2ban --no-pager
+sudo systemctl status ssh fail2ban nftables --no-pager
+sudo systemctl is-enabled nftables.service
+sudo systemctl is-active nftables.service
 sudo fail2ban-client status sshd
 sudo nft list table inet vps_universal
 sudo nft list ruleset
@@ -290,7 +292,7 @@ fish --version && starship --version
 fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 ```
 
-Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` показывает `/swapfile` на VPS с RAM до 2 GiB без прежнего swap (или после `--swap-size-gb`), а при RAM больше 2 GiB, `--skip-swap` и `--no-swap` пуст, если другого swap не было. После `--terminal` в `~/.config` есть конфиги Starship, kitty, fontconfig и atuin, а `fc-list` видит `JetBrainsMono Nerd Font Mono`.
+Ожидается: `AllowUsers <оператор>`, `PermitRootLogin no`, `PasswordAuthentication no`, порт из `--ssh-port`; `nftables.service` включен (`enabled`) и активен (`active`); в `nft list table inet vps_universal` политика `drop` у input и только SSH и выбранные порты/ESP; `tcp_congestion_control = bbr`, `default_qdisc` из `--qdisc`; `id "$OPERATOR"` показывает `sudo` (и `docker` после `--docker`); `fail2ban-client status sshd` работает с журналом systemd; `swapon --show` показывает `/swapfile` на VPS с RAM до 2 GiB без прежнего swap (или после `--swap-size-gb`), а при RAM больше 2 GiB, `--skip-swap` и `--no-swap` пуст, если другого swap не было. После `--terminal` в `~/.config` есть конфиги Starship, kitty, fontconfig и atuin, а `fc-list` видит `JetBrainsMono Nerd Font Mono`.
 
 После `--kernel-backports` перезагрузитесь и проверьте `uname -r` (на Debian 12 версия содержит `+bpo`). После `--docker` перелогиньтесь перед использованием Docker без sudo и проверьте опубликованные порты (`docker ps`, `ss -tulpn`). Для проверки запрета лишних портов с другой машины: `nmap -Pn -p- <IP>` покажет только SSH и выбранные профилем/`--allow` порты (ICMP отдельно).
 
@@ -323,6 +325,8 @@ fc-list | grep -F 'JetBrainsMono Nerd Font Mono' | head -1
 **`nftables configuration check failed`.** `nft -c -f` не принял сгенерированные правила (проверка выполняется до перезапуска SSH и до записи) (обычно старая/несовместимая версия nftables или неожиданный модуль ядра). `/etc/nftables.conf` не изменен. Проверьте вывод `nft --version` и `nft -c -f` на копии файла, обновите пакет `nftables`.
 
 **`Failed to apply the nftables configuration`.** `nft -f` не применил правила; скрипт восстановил прежний `/etc/nftables.conf`, попытался применить его снова и откатил SSH drop-in с перезапуском SSH. Проверьте `nft list ruleset`, `systemctl status nftables`, `dmesg | tail`; если прежняя конфигурация тоже не применяется, загрузите ее через консоль или удалите нашу таблицу `nft delete table inet vps_universal`.
+
+**`Could not enable nftables.service for boot` / `Could not start nftables.service` / `nftables.service is not active after start`.** Служба systemd не включилась, не запустилась или осталась неактивной после применения правил; шаг firewall завершился ошибкой, прежний `/etc/nftables.conf` и правила восстановлены, SSH drop-in откатан. Проверьте `systemctl status nftables`, `journalctl -u nftables`, `nft -c -f /etc/nftables.conf` и повторите запуск.
 
 **`Debian Backports kernel ... was not installed`.** Пакеты `linux-image-<arch>`/`linux-headers-<arch>` не установились из `bookworm-backports` (нет сети к `deb.debian.org`, другая архитектура). Скрипт останавливается; источник Backports уже записан.
 
