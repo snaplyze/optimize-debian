@@ -1096,7 +1096,7 @@ background_opacity 1.0
 font_family JetBrainsMono Nerd Font Mono
 
 # Layout, ergonomics and 144 Hz rendering (LightGray square aesthetic).
-# cursor_trail/cursor_trail_color are omitted: Debian 12/13 kitty (0.26.5/0.41.1) does not support them.
+# Omitted to avoid unknown-key warnings: cursor_trail is missing in Debian 12 kitty 0.26.5, cursor_trail_color in Debian 12/13 (0.26.5/0.41.1).
 window_padding_width 8
 enable_audio_bell no
 scrollback_lines 20000
