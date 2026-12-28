@@ -3837,7 +3837,8 @@ NFT_FORWARD
 }
 
 configure_firewall() {
-    local conf_dir tmp_conf backup="" output status=0
+    local conf_dir tmp_conf backup="" output status=0 applied=false
+    local unit_was_enabled=false enabled_by_us=false
 
     section "Firewall (nftables)"
 
@@ -3896,9 +3897,50 @@ configure_firewall() {
         if [ -n "$output" ]; then
             printf '%s\n' "$output" | sed 's/^/    /' >&2
         fi
+    else
+        applied=true
+    fi
+
+    if [ "$status" -eq 0 ] && common_systemd_running; then
+        if systemctl is-enabled --quiet nftables.service; then
+            unit_was_enabled=true
+        fi
+        if ! output="$(systemctl enable nftables.service 2>&1)"; then
+            error "Could not enable nftables.service for boot"
+            [ -z "$output" ] || printf '%s\n' "$output" | sed 's/^/    /' >&2
+            status=1
+        else
+            [ "$unit_was_enabled" = true ] || enabled_by_us=true
+        fi
+        if [ "$status" -eq 0 ]; then
+            if ! output="$(systemctl start nftables.service 2>&1)"; then
+                error "Could not start nftables.service"
+                [ -z "$output" ] || printf '%s\n' "$output" | sed 's/^/    /' >&2
+                status=1
+            elif ! systemctl is-enabled --quiet nftables.service; then
+                error "nftables.service is not enabled after enabling it"
+                status=1
+            elif ! systemctl is-active --quiet nftables.service; then
+                error "nftables.service is not active after start"
+                status=1
+            fi
+        fi
+    elif [ "$status" -eq 0 ]; then
+        warn "systemd is not available; nftables rules are active until reboot; load ${NFTABLES_CONF} manually (nft -f ${NFTABLES_CONF})"
+    fi
+
+    if [ "$status" -ne 0 ]; then
+        if [ "$enabled_by_us" = true ]; then
+            systemctl disable nftables.service >/dev/null 2>&1 || \
+                warn "Could not restore the disabled state of nftables.service; check 'systemctl is-enabled nftables.service'"
+        fi
         if [ -n "$backup" ]; then
             if cp -p "$backup" "$NFTABLES_CONF"; then
                 rm -f "$backup"
+                if $applied; then
+                    nft delete table inet vps_universal >/dev/null 2>&1 || \
+                        warn "Could not remove table inet vps_universal before restoring ${NFTABLES_CONF}; check 'nft list ruleset'"
+                fi
                 if nft -f "$NFTABLES_CONF" >/dev/null 2>&1; then
                     log "Restored the previous nftables configuration ${NFTABLES_CONF}"
                 else
@@ -3909,15 +3951,16 @@ configure_firewall() {
             fi
         else
             rm -f "$NFTABLES_CONF"
-            warn "Removed the failed ${NFTABLES_CONF}; no previous nftables configuration existed"
+            if $applied; then
+                nft delete table inet vps_universal >/dev/null 2>&1 || \
+                    warn "Removed the failed ${NFTABLES_CONF}; could not remove table inet vps_universal; check 'nft list ruleset'"
+            else
+                warn "Removed the failed ${NFTABLES_CONF}; no previous nftables configuration existed"
+            fi
         fi
         return "$status"
     fi
     rm -f "$backup"
-
-    if common_systemd_running; then
-        systemctl enable nftables.service >/dev/null 2>&1 || warn "Could not enable nftables.service for boot"
-    fi
 
     log "nftables rules applied (input drop, SSH ${SSH_PORT}/tcp)"
     if [ "${#ALLOW_TCP[@]}" -eq 0 ] && [ "${#ALLOW_UDP[@]}" -eq 0 ] && ! $ALLOW_ESP; then
