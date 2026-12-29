@@ -181,6 +181,30 @@ PY
     bash -n "$TEST_DIR/repo/optimize_vps_universal.sh" || fail "regenerated script must stay valid"
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" --check >/dev/null || \
         fail "new dependency tree must pass --check"
+    python3 - "$TEST_DIR/repo/optimize_vps.sh" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = 'optimize_main "$@"\n'
+if not text.endswith(old):
+    raise SystemExit("optimize_main call not found at the end")
+text = text[:-len(old)] + (
+    "generator_multiline_call() {\n"
+    "    common_multiline_probe\n"
+    "}\n\n"
+) + old
+path.write_text(text, encoding="utf-8")
+PY
+    python3 "$TEST_DIR/repo/scripts/sync_embedded.py" >/dev/null || \
+        fail "generator must embed multiline probe into indented script"
+    grep -Fq "common_multiline_probe() {" "$TEST_DIR/repo/optimize_vps.sh" || \
+        fail "multiline probe must be embedded in optimize_vps.sh"
+    grep -Fxq "common_comment_only" "$TEST_DIR/repo/optimize_vps.sh" || \
+        fail "indenting must not shift multiline string continuation lines"
+    grep -Fxq 'last line"' "$TEST_DIR/repo/optimize_vps.sh" || \
+        fail "indenting must not shift closing line of multiline string"
     python3 - "$TEST_DIR/repo/optimize_vps_universal.sh" <<'PY'
 import sys
 from pathlib import Path

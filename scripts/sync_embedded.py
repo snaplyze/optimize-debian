@@ -429,9 +429,12 @@ def indent_block(text, indent):
             if heredoc_closes(line, heredocs[0]):
                 heredocs.pop(0)
             continue
+        inside_literal = lexer.stack[-1][0] in ("single", "ansi", "double")
         heredocs.extend(lexer.feed_line(line)[1])
         if line == "":
             out.append("\n")
+        elif inside_literal:
+            out.append(raw)
         else:
             out.append(prefix + raw)
     return "".join(out)
