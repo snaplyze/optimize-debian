@@ -212,11 +212,11 @@ TUI: основной backend — Charmbracelet `gum`; если его нет, �
 - Если версия из `main` повела себя не так, запустите предыдущий выпуск: замените `main` в адресе на его тег.
 
 ```bash
-TAG=v2026.10.21.1   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
+TAG=v2026.12.29   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
 bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$TAG/optimize_vps.sh")
 ```
 
-Выпуск `v2026.10.21.1` вышел до добавления `optimize_vps_universal.sh`, поэтому в нем этого скрипта еще нет — для универсального хоста используйте `main` до следующего выпуска.
+Выпуск `v2026.12.29` содержит все пять скриптов, включая `optimize_vps_universal.sh`.
 
 Версии в заголовках скриптов (например, WSL2 4.3.0) относятся к отдельному скрипту, а тег выпуска — ко всему репозиторию. История изменений — в [CHANGELOG.md](CHANGELOG.md).
 

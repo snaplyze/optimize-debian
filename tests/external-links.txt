@@ -4,7 +4,7 @@ https://creativecommons.org/licenses/by/4.0/
 https://github.com/mozilla/diversity
 https://github.com/snaplyze/optimize-debian/actions/workflows/ci.yml
 https://github.com/snaplyze/optimize-debian/actions/workflows/ci.yml/badge.svg?branch=main
-https://github.com/snaplyze/optimize-debian/compare/v2026.10.21.1...main
+https://github.com/snaplyze/optimize-debian/compare/v2026.12.29...main
 https://github.com/snaplyze/optimize-debian/issues
 https://github.com/snaplyze/optimize-debian/issues/100
 https://github.com/snaplyze/optimize-debian/issues/101
@@ -42,6 +42,7 @@ https://github.com/snaplyze/optimize-debian/releases
 https://github.com/snaplyze/optimize-debian/releases/latest
 https://github.com/snaplyze/optimize-debian/releases/tag/v2026.10.21
 https://github.com/snaplyze/optimize-debian/releases/tag/v2026.10.21.1
+https://github.com/snaplyze/optimize-debian/releases/tag/v2026.12.29
 https://img.shields.io/badge/Debian-12%20%7C%2013-A81D33
 https://img.shields.io/github/license/snaplyze/optimize-debian
 https://img.shields.io/github/v/release/snaplyze/optimize-debian?sort=date&display_name=tag&label=%D0%B2%D1%8B%D0%BF%D1%83%D1%81%D0%BA
