@@ -311,12 +311,13 @@ apt install cuda-toolkit
 ```bash
 for f in *.sh lib/*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f" || echo "FAIL: $f"; done
 shellcheck -- *.sh lib/*.sh tests/*.sh tests/lib/*.sh
+python3 scripts/sync_embedded.py --check
 for test in tests/*.sh; do bash "$test" || echo "FAIL: $test"; done
 ```
 
 `bash -n` проверяет только первый переданный файл, поэтому синтаксис проверяется по одному файлу. Те же проверки выполняет CI (`.github/workflows/ci.yml`) на self-hosted раннере с меткой `ci-linux` для push в `main` и PR владельца из этого же репозитория; для других источников проверка `checks` падает на GitHub-hosted раннере, не исполняя их код. Запуски из форков требуют одобрения владельца — не одобряйте их: PR из форка исполняет свой вариант workflow. Вклад из форка владелец проверяет, перенеся его в ветку этого репозитория.
 
-Каждый `optimize_*.sh` работает одним файлом: `lib/common.sh` и `lib/tui.sh` подключаются, только если лежат рядом, иначе работают встроенные копии нужных функций. Изменение функции в `lib/` повторяется в копиях каждого скрипта; совпадение проверяет `tests/test_embedded_copies.sh`.
+Каждый `optimize_*.sh` работает одним файлом: `lib/common.sh` и `lib/tui.sh` подключаются, только если лежат рядом, иначе работают встроенные копии нужных функций. Встроенные копии генерирует `python3 scripts/sync_embedded.py`; `python3 scripts/sync_embedded.py --check` проверяет актуальность без изменения файлов, а `tests/test_embedded_copies.sh` сверяет копии с `lib/` по `declare -f`.
 
 ## Лицензия
 

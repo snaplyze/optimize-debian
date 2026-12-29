@@ -29,7 +29,7 @@
 
 ## Для участников
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — устройство репозитория: один файл на скрипт и встроенные копии `lib/`, `optimize_main`, `lib/common.sh` и `lib/tui.sh`, общий терминальный профиль Noctalia LightGray, тесты, CI, выпуски.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — устройство репозитория: один файл на скрипт и встроенные копии `lib/` (генератор `scripts/sync_embedded.py`), `optimize_main`, `lib/common.sh` и `lib/tui.sh`, общий терминальный профиль Noctalia LightGray, тесты, CI, выпуски.
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — проверки перед PR, правило копий `lib/`, коммиты и PR, вклад из форков.
 - [SECURITY.md](../SECURITY.md) — поддерживаемые версии и как сообщить об уязвимости.
 - [CHANGELOG.md](../CHANGELOG.md) — история изменений по выпускам.
