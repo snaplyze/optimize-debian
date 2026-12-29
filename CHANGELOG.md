@@ -27,6 +27,8 @@
 - Документация: записан аудит кодовой базы 2026-12-23 (карта, матрица, находки и очередь) и исправлены подтвержденные неточности README, руководств, ARCHITECTURE, CONTRIBUTING и шаблона issue (Starship на Debian 13, setlocale-regex, бэкапы, `declare -f`, WSL2 APT, требования к сети).
 
 - Конфиги kitty (`lib/common.sh` и встроенные копии в `optimize_*.sh`): убраны ключи `cursor_trail` (отсутствует в kitty 0.26.5 Debian 12) и `cursor_trail_color` (отсутствует в kitty 0.26.5 и 0.41.1 Debian 12/13), которые kitty игнорирует с предупреждением; оставлены `repaint_delay` и `sync_to_monitor`. Добавлен тест `tests/test_shell_config.sh`, сверяющий все ключи конфига и темы с полными списками ключей парсера kitty 0.26.5 и 0.41.1 (`tests/lib/kitty-options-*.txt`); запуск `kitty --config` проверен в Debian 12/13 VM под X11 (Xvfb).
+- Встроенные копии `lib/` в `optimize_*.sh` теперь генерирует `scripts/sync_embedded.py`: он переписывает блоки между маркерами по вызовам функций с транзитивными зависимостями (верхнеуровневые константы TUI сохраняются), поддерживает `--check` без изменения файлов; неиспользуемые копии удалены (238 → 234). Добавлен `tests/test_embedded_generator.sh` (идемпотентность, обнаружение расхождения, перегенерация, добавление и удаление зависимостей); `AGENTS.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md` и `README.md` обновлены.
+
 ### Удалено
 - Профиль `amnezia` из `optimize_vps_universal.sh` (порт 443/tcp и 8443/udp при необходимости открываются через `--allow` и `--forward`); удалены `optimize_amnezia_host.sh`, `docs/README_AMNEZIA_HOST.md` и `tests/test_amnezia_host_profile.sh`.
 - Упоминания прежнего бренда в README, руководствах, шаблонах issue/PR и изображениях; внутренняя совместимость со старыми SSH drop-in по заголовку сохранена.

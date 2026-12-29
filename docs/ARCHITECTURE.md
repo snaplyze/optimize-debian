@@ -25,6 +25,7 @@
 | `upgrade-to-debian13.sh` | Обновление Debian 11/12 до 13; от `lib/` не зависит |
 | `lib/common.sh` | Общие функции `common_*`: deb822, APT, пользователи и sudoers, время, временные каталоги, закрепленные загрузки, терминальный профиль Noctalia LightGray (Fish, Starship, kitty, fontconfig, atuin, Nerd Font), Fish и Bash, SSH |
 | `lib/tui.sh` | Функции `tui_*`: установка `gum`, выбор backend, вопросы и списки |
+| `scripts/sync_embedded.py` | Генератор встроенных копий `lib/` в `optimize_*.sh`; `--check` проверяет актуальность |
 | `tests/*.sh` | Тесты на Bash, по одному файлу на тему; запускаются без root |
 | `tests/lib/*.sh` | Общие Bash-помощники тестов (`repository_files`, `swap_cases`), подключаются через `source` и не запускаются как отдельные тесты |
 | `tests/external-links.txt` | Allowlist внешних ссылок Markdown, проверяемый `tests/test_docs_links.sh` |
@@ -45,14 +46,15 @@ flowchart TD
     end
     subgraph REPO["Репозиторий"]
         T["tests/*.sh + tests/lib/*.sh"] -- "source" --> LIB["lib/common.sh,<br>lib/tui.sh"]
-        T -- "копия == lib" --> S["optimize_*.sh"]
-        LIB -- "source или<br>встроенные копии" --> S
+        LIB -- "source или<br>встроенные копии" --> S["optimize_*.sh"]
+        G["scripts/sync_embedded.py"] -- "генерирует копии" --> S
+        T -- "проверка копий" --> S
     end
     CI --> T
     S -- "bash <(curl ...):<br>работают копии" --> M["Целевая машина"]
 ```
 
-Пользователь запускает скрипт как `bash <(curl -fsSL .../main/<script>.sh)`: рядом нет `lib/`, поэтому в каждом `optimize_*.sh` лежат копии нужных ему функций `lib/`. Единственная реализация — в `lib/`; тесты проверяют `lib/`, а `tests/test_embedded_copies.sh` сравнивает нормализованный вывод `declare -f` каждой копии с `lib/` (не исходные байты файла: комментарии и форматирование не сравниваются). Изменил функцию в `lib/` — измени ее копии во всех скриптах, где она есть.
+Пользователь запускает скрипт как `bash <(curl -fsSL .../main/<script>.sh)`: рядом нет `lib/`, поэтому в каждом `optimize_*.sh` лежат копии нужных ему функций `lib/`. Единственная реализация — в `lib/`; встроенные копии в сгенерированных блоках между маркерами `# >>> embedded lib functions` и `# <<< embedded lib functions` переписывает `python3 scripts/sync_embedded.py` по вызовам функций скрипта с транзитивными зависимостями (комментарии, строки и heredoc с кавычками вокруг разделителя не учитываются; подстановки в heredoc без кавычек учитываются). `python3 scripts/sync_embedded.py --check` проверяет актуальность без изменения файлов, а `tests/test_embedded_copies.sh` сравнивает нормализованный вывод `declare -f` каждой копии с `lib/` (не исходные байты файла: комментарии и форматирование не сравниваются). После изменения `lib/` запусти генератор; сгенерированные блоки руками не правятся.
 
 ## Анатомия optimize_vps.sh, optimize_mini_pc.sh и optimize_wsl2.sh
 
@@ -61,7 +63,7 @@ flowchart TD
 1. **Заголовок.** `#!/bin/bash`, `export LC_ALL=C` и `LANG=C`, `set -Eeuo pipefail`, цвета, `LOG_FILE` (`/var/log/vps_optimization.log`). `SCRIPT_VERSION` (VPS 3.2.0, mini-PC 2.2.0, WSL2 4.3.0) печатает `--help`; `tests/test_repository_hygiene.sh` сверяет его с таблицей «Какой скрипт выбрать» в README.
 2. **`SCRIPT_DIR`.** Каталог скрипта через `readlink -f "${BASH_SOURCE[0]}"`; если каталога нет (запуск из `<(curl ...)`), берется `pwd -P`.
 3. **Подключение `lib/`.** `source "$SCRIPT_DIR/lib/common.sh"` и `source "$SCRIPT_DIR/lib/tui.sh"`, только если файл читается (сразу после `SCRIPT_DIR`).
-4. **Встроенные копии.** Группы вида `if ! declare -F <первая функция группы> >/dev/null; then ... fi` сразу за подключением `lib/` (в VPS это около 2200 строк, последняя группа — `tui_detect_backend`): если `lib/` подключен, копии не определяются; если нет — определяются. Групп: VPS 9, mini-PC 9, WSL2 7, универсальный хост 7 (включая группу терминального профиля). Тела функций в копиях совпадают с `lib/`; сдвигать отступы heredoc внутри них нельзя — изменится текст, который они пишут.
+4. **Встроенные копии.** Сгенерированный блок между маркерами `# >>> embedded lib functions` и `# <<< embedded lib functions` сразу за подключением `lib/`; его переписывает `python3 scripts/sync_embedded.py`. Внутри не более двух групп `if ! declare -F <первая нужная функция> >/dev/null; then ... fi`: общие функции `common_*` и при необходимости `tui_*` с константами `GUM`/`TUI_GUM_*`. Если `lib/` подключен, копии не определяются; если нет — определяются. В VPS, mini-PC и WSL2 код копий сдвинут на 4 пробела, строки heredoc не сдвигаются; в универсальном хосте отступов нет. Тела функций в копиях совпадают с `lib/`; сгенерированные блоки руками не правятся.
 5. **Помощники вывода.** `log`, `warn`, `error`, `info`, `progress`, `section` (после копий `lib/`) определяет скрипт, не `lib/`: функции `lib/` зовут их и рассчитывают, что они есть.
 6. **`print_usage` и `optimize_main`.** Все шаги лежат в теле `optimize_main()`, тело оставлено в колонке верхнего уровня, чтобы heredoc-шаблоны не сдвигались. Первое, что делает `optimize_main`: `case "${1:-}"` — `-h|--help` печатает справку и выходит с кодом 0 (без root и без изменений), пустой аргумент пропускается, любой другой — `Unknown argument`, код 2. Затем проверка root (`exit 1`).
 7. **Хвост файла.** `if [[ "${OPTIMIZE_SOURCE_ONLY:-0}" == "1" ]]; then return 0 2>/dev/null || exit 0; fi` и последней строкой `optimize_main "$@"`. С `OPTIMIZE_SOURCE_ONLY=1` файл можно `source` без запуска шагов — так его загружают тесты. Поскольку bash читает функцию целиком до выполнения, оборванная загрузка (`bash <(curl ...)` при обрыве сети) заканчивается синтаксической ошибкой раньше, чем до вызова `optimize_main`, и ничего не меняет; это проверяет `tests/test_truncated_download.sh`.
@@ -73,7 +75,7 @@ flowchart TD
 `optimize_vps_universal.sh`:
 
 - `#!/usr/bin/env bash`, `set -Eeuo pipefail`, `SCRIPT_VERSION="2.2.0"`, `LOG_FILE=/var/log/vps_universal_optimization.log`.
-- Подключает только `lib/common.sh` (TUI нет: параметры и профили передаются флагами). Встроенные копии `lib/` — 7 групп `if ! declare -F`: локали/шаблоны/sudoers, APT, время, временные каталоги/загрузки, ключ Docker, SSH-сверка и опциональный терминальный профиль (Fish/Starship/kitty/fontconfig/atuin, Nerd Font, закрепленные загрузки); копий Go/fnm нет.
+- Подключает только `lib/common.sh` (TUI нет: параметры и профили передаются флагами). Встроенные копии `lib/` в сгенерированном блоке `if ! declare -F` (между маркерами `# >>> embedded lib functions` и `# <<< embedded lib functions`) — локали/шаблоны/sudoers, APT, время, временные каталоги/загрузки, ключ Docker, SSH-сверка и опциональный терминальный профиль (Fish/Starship/kitty/fontconfig/atuin, Nerd Font, закрепленные загрузки); копий Go/fnm нет. Блок обновляет `python3 scripts/sync_embedded.py`.
 - Точка входа — `optimize_main()`: `parse_args` (`--user`, `--profile`, `--allow`, `--docker`, `--swap-size-gb`, `--qdisc`, `--tproxy`, `--terminal`, `--yes`, `--version`, `--help` и другие, см. [руководство](README_VPS_UNIVERSAL.md); неизвестный аргумент — код 2, `--help`/`--version` выходят до проверки root), затем проверка root (`if [[ $EUID -ne 0 ]]`) и `optimize_run_steps`: пользователь, пакеты, локали, Backports, время, терминальный профиль (только `--terminal`), unattended-upgrades, адаптивный swap (по умолчанию для RAM ≤ 2 GiB), Docker, sysctl, Fail2Ban, journald, SSH, nftables и сводка. Хвост такой же: guard `OPTIMIZE_SOURCE_ONLY=1`, последней строкой `optimize_main "$@"`.
 
 `upgrade-to-debian13.sh`:
@@ -139,6 +141,7 @@ bash -c 'for t in tests/*.sh; do bash "$t" || exit 1; done'
 | Файл | Что проверяет |
 |---|---|
 | `test_embedded_copies.sh` | Каждая копия функции `lib/` в `optimize_*.sh` совпадает с `lib/`; каждая `common_*`/`tui_*`, которую скрипт зовет, определена и без `lib/` |
+| `test_embedded_generator.sh` | `scripts/sync_embedded.py --check` на дереве, идемпотентность, обнаружение расхождения без изменения файлов, перегенерация после изменения `lib/`, добавление и удаление зависимостей, синтаксис скриптов |
 | `test_repository_hygiene.sh` | Нет CRLF и пробелов в конце строк во всем дереве; `bash -n` каждого файла; скрипты загружаются без `lib/` и из process substitution; backend TUI; `SCRIPT_VERSION` скриптов совпадает с таблицей README |
 | `test_docs_links.sh` | Относительные ссылки и якоря `#...` во всех Markdown-файлах по правилам GitHub, внешние ссылки по allowlist `tests/external-links.txt` (сначала на фикстурах, затем на дереве) |
 | `test_optimize_distro_support.sh` | Таблица версий Debian для `lib/` и каждого скрипта с `lib/` и без; помощники WSL и CUDA; контракты шагов и запрещенные шаблоны |
