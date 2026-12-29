@@ -6,7 +6,7 @@
 
 | Скрипт | Версия | Debian | Права | Лог |
 |---|---|---|---|---|
-| `optimize_mini_pc.sh` | 2.2.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск всего репозитория — тег вида `vГГГГ.ММ.ДД` (последний — `v2026.10.21.1`, см. [Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm), 13 (trixie); на другой версии завершается с кодом 1 | root (`EUID` 0); иначе код 1 | `/var/log/minipc_optimization.log` — строки состояния скрипта и вывод `apt`; еженедельная очистка пишет в `/var/log/minipc-cleanup.log` |
+| `optimize_mini_pc.sh` | 2.2.0 (`SCRIPT_VERSION`, печатает `--help`); закрепленный выпуск всего репозитория — тег вида `vГГГГ.ММ.ДД` (последний — `v2026.12.29`, см. [Версии и выпуски](../README.md#версии-и-выпуски)) | 12 (bookworm), 13 (trixie); на другой версии завершается с кодом 1 | root (`EUID` 0); иначе код 1 | `/var/log/minipc_optimization.log` — строки состояния скрипта и вывод `apt`; еженедельная очистка пишет в `/var/log/minipc-cleanup.log` |
 
 > [!WARNING]
 > Скрипт меняет систему: пакеты и ядро, пользователей и `/etc/sudoers.d/`, SSH (`/etc/ssh/sshd_config.d/`), UFW и Fail2Ban, sysctl, swap и `/etc/fstab`, udev, Samba, Docker. Запускайте его только от root на целевом мини-ПК с Debian 12 или 13, не на рабочей станции. Без root ничего не меняет только `--help`.
@@ -68,7 +68,7 @@ sudo ./optimize_mini_pc.sh
 Команды выше запускают текущий код из `main`. Закрепленный выпуск ведет себя одинаково при каждом запуске (см. [Версии и выпуски](../README.md#версии-и-выпуски)):
 
 ```bash
-TAG=v2026.10.21.1   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
+TAG=v2026.12.29   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
 bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$TAG/optimize_mini_pc.sh")
 ```
 

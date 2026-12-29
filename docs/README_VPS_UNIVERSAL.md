@@ -146,7 +146,12 @@ sudo ./optimize_vps_universal.sh --journald-limit --yes
 sudo ./optimize_vps_universal.sh --terminal --yes
 ```
 
-Закрепленный выпуск вместо `main` (теги `vГГГГ.ММ.ДД`, см. [Версии и выпуски](../README.md#версии-и-выпуски)): в выпуске `v2026.10.21.1` скрипта `optimize_vps_universal.sh` еще нет, поэтому до следующего выпуска используйте команды с `main` выше. После выпуска с этим скриптом замените в адресе `main` на тег выпуска.
+Закрепленный выпуск вместо `main` (теги `vГГГГ.ММ.ДД`, см. [Версии и выпуски](../README.md#версии-и-выпуски)):
+
+```bash
+TAG=v2026.12.29   # последний выпуск: https://github.com/snaplyze/optimize-debian/releases/latest
+bash <(curl -fsSL "https://raw.githubusercontent.com/snaplyze/optimize-debian/$TAG/optimize_vps_universal.sh") --user "$OPERATOR" --yes
+```
 
 Справка и версия без root:
 
