@@ -31,27 +31,187 @@ END_MARKER = "# <<< embedded lib functions"
 FUNC_START_RE = re.compile(r"^([a-z_][a-z0-9_]*)\(\) \{\s*$")
 GUARD_START_RE = re.compile(r"^if ! declare -F ([a-z0-9_]+) >/dev/null; then\s*$")
 LIB_REF_RE = re.compile(r"\b(?:common|tui)_[a-z0-9_]+\b")
-HEREDOC_RE = re.compile(
+HEREDOC_AT_RE = re.compile(
     r"(?<!<)<<(-?)[ \t]*(?:'([^']*)'|\"([^\"]*)\"|\\?([A-Za-z_][A-Za-z0-9_-]*))"
 )
-
-
-def heredoc_starts(line):
-    """Return heredoc (delimiter, strip_tabs) pairs started on a code line."""
-    if line.lstrip().startswith("#"):
-        return []
-    result = []
-    for match in HEREDOC_RE.finditer(line):
-        delimiter = match.group(2) or match.group(3) or match.group(4)
-        if delimiter:
-            result.append((delimiter, match.group(1) == "-"))
-    return result
 
 
 def heredoc_closes(line, heredoc):
     delimiter, strip_tabs = heredoc
     candidate = line.lstrip("\t") if strip_tabs else line
     return candidate == delimiter
+
+
+def scan_line(line):
+    """Return (code_mask, heredoc_starts) for one shell line.
+
+    The code mask replaces comments, quoted literals, heredoc operators/heredoc bodies and
+    arithmetic shifts with spaces, keeping code inside command substitutions and expansions.
+    Heredoc starts are recognized in code context only, ignoring quotes, comments and shifts.
+    """
+    out = []
+    heredocs = []
+    # Frames keep nested code-like contexts; kinds: code, paren, arith, param, double,
+    # backtick, single, ansi.
+    stack = [["code", 0]]
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        kind = stack[-1][0]
+        if kind in ("single", "ansi"):
+            if kind == "ansi" and ch == "\\":
+                i += 2
+                continue
+            if ch == "'":
+                stack.pop()
+            i += 1
+            continue
+        if kind == "double":
+            if ch == "\\":
+                out.append(" ")
+                i += 2
+                continue
+            if ch == '"':
+                stack.pop()
+                out.append(" ")
+                i += 1
+                continue
+            if ch == "`":
+                stack.append(["backtick", 0])
+                out.append(" ")
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and line[i + 1] == "(":
+                if i + 2 < n and line[i + 2] == "(":
+                    stack.append(["arith", 2])
+                    out.append("   ")
+                    i += 3
+                else:
+                    stack.append(["paren", 1])
+                    out.append("  ")
+                    i += 2
+                continue
+            if ch == "$" and i + 1 < n and line[i + 1] == "{":
+                stack.append(["param", 1])
+                out.append("  ")
+                i += 2
+                continue
+            out.append(" ")
+            i += 1
+            continue
+        if kind == "backtick" and ch == "`":
+            stack.pop()
+            out.append(" ")
+            i += 1
+            continue
+        if kind == "param":
+            if ch == "{":
+                stack[-1][1] += 1
+                out.append(" ")
+                i += 1
+                continue
+            if ch == "}":
+                stack[-1][1] -= 1
+                out.append(" ")
+                i += 1
+                if stack[-1][1] == 0:
+                    stack.pop()
+                continue
+        if kind in ("paren", "arith"):
+            if ch == "(":
+                stack[-1][1] += 1
+                out.append(" ")
+                i += 1
+                continue
+            if ch == ")":
+                stack[-1][1] -= 1
+                out.append(" ")
+                i += 1
+                if stack[-1][1] == 0:
+                    stack.pop()
+                continue
+        if ch == "\\":
+            out.append("  " if i + 1 < n else " ")
+            i += 2
+            continue
+        if ch == "'":
+            stack.append(["single", 0])
+            out.append(" ")
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and line[i + 1] == "'":
+            stack.append(["ansi", 0])
+            out.append("  ")
+            i += 2
+            continue
+        if ch == '"':
+            stack.append(["double", 0])
+            out.append(" ")
+            i += 1
+            continue
+        if ch == "`":
+            stack.append(["backtick", 0])
+            out.append(" ")
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and line[i + 1] == "(":
+            if i + 2 < n and line[i + 2] == "(":
+                stack.append(["arith", 2])
+                out.append("   ")
+                i += 3
+            else:
+                stack.append(["paren", 1])
+                out.append("  ")
+                i += 2
+            continue
+        if ch == "$" and i + 1 < n and line[i + 1] == "{":
+            stack.append(["param", 1])
+            out.append("  ")
+            i += 2
+            continue
+        if ch == "(" and i + 1 < n and line[i + 1] == "(" and (
+            i == 0 or line[i - 1] in " \t;|&(){!"
+        ):
+            stack.append(["arith", 2])
+            out.append("  ")
+            i += 2
+            continue
+        if ch == "#" and (i == 0 or line[i - 1] in " \t;|&()<>"):
+            break
+        if kind != "arith" and ch == "<" and i + 1 < n and line[i + 1] == "<":
+            if i + 2 < n and line[i + 2] == "<":
+                out.append("   ")
+                i += 3
+                continue
+            match = HEREDOC_AT_RE.match(line, i)
+            if match:
+                delimiter = match.group(2) or match.group(3) or match.group(4)
+                if delimiter:
+                    heredocs.append((delimiter, match.group(1) == "-"))
+                    out.append(" " * (match.end() - i))
+                    i = match.end()
+                    continue
+        out.append(ch)
+        i += 1
+    return "".join(out), heredocs
+
+
+def masked_code(text):
+    """Mask one shell text for identifier discovery, skipping heredoc bodies."""
+    masked = []
+    heredocs = []
+    for raw in text.splitlines(keepends=True):
+        line = raw.rstrip("\n")
+        if heredocs:
+            masked.append("\n")
+            if heredoc_closes(line, heredocs[0]):
+                heredocs.pop(0)
+            continue
+        code, starts = scan_line(line)
+        masked.append(code + "\n")
+        heredocs.extend(starts)
+    return "".join(masked)
 
 
 def parse_lib_functions(path):
@@ -69,7 +229,7 @@ def parse_lib_functions(path):
                 heredocs.pop(0)
             i += 1
             continue
-        heredocs.extend(heredoc_starts(line))
+        heredocs.extend(scan_line(line)[1])
         match = FUNC_START_RE.match(line)
         if not match:
             i += 1
@@ -89,7 +249,7 @@ def parse_lib_functions(path):
                     heredocs.pop(0)
                 j += 1
                 continue
-            heredocs.extend(heredoc_starts(text))
+            heredocs.extend(scan_line(text)[1])
             if text == "}":
                 j += 1
                 break
@@ -137,7 +297,7 @@ def strip_region(lines):
                 heredocs.pop(0)
             i += 1
             continue
-        heredocs.extend(heredoc_starts(line))
+        heredocs.extend(scan_line(line)[1])
         if not GUARD_START_RE.match(line):
             i += 1
             continue
@@ -151,7 +311,7 @@ def strip_region(lines):
                     heredocs.pop(0)
                 i += 1
                 continue
-            heredocs.extend(heredoc_starts(text))
+            heredocs.extend(scan_line(text)[1])
             if text == "fi":
                 i += 1
                 break
@@ -180,7 +340,7 @@ def indent_block(text, indent):
             if heredoc_closes(line, heredocs[0]):
                 heredocs.pop(0)
             continue
-        heredocs.extend(heredoc_starts(line))
+        heredocs.extend(scan_line(line)[1])
         if line == "":
             out.append("\n")
         else:
@@ -188,12 +348,12 @@ def indent_block(text, indent):
     return "".join(out)
 
 
-def select_functions(script_text, funcs, lib_order):
-    required = set(LIB_REF_RE.findall(script_text)) & set(funcs)
+def select_functions(script_text, funcs, func_refs, lib_order):
+    required = set(LIB_REF_RE.findall(masked_code(script_text))) & set(funcs)
     stack = list(required)
     while stack:
         name = stack.pop()
-        for dep in LIB_REF_RE.findall(funcs[name]):
+        for dep in func_refs[name]:
             if dep in funcs and dep not in required:
                 required.add(dep)
                 stack.append(dep)
@@ -233,12 +393,12 @@ def make_region(common, tui, funcs, preamble, indent):
     return region
 
 
-def render_script(script, funcs, lib_order, preamble):
+def render_script(script, funcs, func_refs, lib_order, preamble):
     path = ROOT / script
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     before, after = strip_region(lines)
     script_without_region = "".join(before + after)
-    common, tui = select_functions(script_without_region, funcs, lib_order)
+    common, tui = select_functions(script_without_region, funcs, func_refs, lib_order)
     indent = 4 if script in INDENTED_SCRIPTS else 0
     region = make_region(common, tui, funcs, preamble, indent)
     return "".join(before + region + after)
@@ -275,13 +435,17 @@ def main(argv):
         for name, text in entries:
             funcs[name] = text
             lib_order[key].append(name)
+    func_refs = {
+        name: set(LIB_REF_RE.findall(masked_code(text)))
+        for name, text in funcs.items()
+    }
     preamble = tui_preamble()
     changed = []
     expected = {}
     for script in SCRIPTS:
         path = ROOT / script
         actual = path.read_text(encoding="utf-8")
-        wanted = render_script(script, funcs, lib_order, preamble)
+        wanted = render_script(script, funcs, func_refs, lib_order, preamble)
         expected[script] = wanted
         if actual != wanted:
             changed.append(script)

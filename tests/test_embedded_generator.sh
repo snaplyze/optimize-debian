@@ -70,12 +70,36 @@ common_generator_dep() {
     :
 }
 
+common_comment_only() {
+    :
+}
+
+common_string_only() {
+    :
+}
+
+common_heredoc_only() {
+    :
+}
+
 common_generator_probe() {
+    # common_comment_only is mentioned only in a comment.
+    echo "common_string_only is mentioned only in a string"
+    cat <<'GENERATOR_EOF'
+common_heredoc_only is mentioned only in a heredoc
+GENERATOR_EOF
     common_generator_dep
+}
+
+common_heredoc_scanner_probe() {
+    local text="<<EOF"
+    local value=1 # see <<EOF
+    (( value = value << shift ))
+    :
 }
 EOF
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" --check >/dev/null || \
-        fail "unused lib functions must not change generated scripts"
+        fail "unused lib functions and quoted shifts must not break parsing"
     python3 - "$TEST_DIR/repo/optimize_vps_universal.sh" <<'PY'
 import sys
 from pathlib import Path
@@ -88,6 +112,7 @@ if not text.endswith(old):
 text = text[:-len(old)] + (
     "generator_probe_call() {\n"
     "    common_generator_probe\n"
+    "    common_heredoc_scanner_probe\n"
     "}\n\n"
 ) + old
 path.write_text(text, encoding="utf-8")
@@ -98,6 +123,14 @@ PY
         fail "called lib function must be embedded"
     grep -Fq "common_generator_dep() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
         fail "transitive lib dependency must be embedded"
+    grep -Fq "common_heredoc_scanner_probe() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
+        fail "function with quoted, commented and arithmetic shifts must be embedded"
+    for unwanted in common_comment_only common_string_only common_heredoc_only; do
+        if grep -Fq "$unwanted() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
+            fail "$unwanted must not be embedded from a comment, string or heredoc"
+        fi
+    done
+    bash -n "$TEST_DIR/repo/optimize_vps_universal.sh" || fail "regenerated script must stay valid"
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" --check >/dev/null || \
         fail "new dependency tree must pass --check"
     python3 - "$TEST_DIR/repo/optimize_vps_universal.sh" <<'PY'
@@ -109,6 +142,7 @@ text = path.read_text(encoding="utf-8")
 old = (
     "generator_probe_call() {\n"
     "    common_generator_probe\n"
+    "    common_heredoc_scanner_probe\n"
     "}\n\n"
 )
 if text.count(old) != 1:
@@ -117,12 +151,11 @@ path.write_text(text.replace(old, "", 1), encoding="utf-8")
 PY
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" >/dev/null || \
         fail "generator must remove unused copies"
-    if grep -Fq "common_generator_probe() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
-        fail "unused lib function must be removed from embedded copies"
-    fi
-    if grep -Fq "common_generator_dep() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
-        fail "unused transitive dependency must be removed from embedded copies"
-    fi
+    for unwanted in common_generator_probe common_generator_dep common_heredoc_scanner_probe; do
+        if grep -Fq "$unwanted() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
+            fail "unused lib function $unwanted must be removed from embedded copies"
+        fi
+    done
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" --check >/dev/null || \
         fail "removed dependency tree must pass --check"
 
