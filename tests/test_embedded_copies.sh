@@ -92,7 +92,8 @@ main() {
 
         # Every common_*/tui_* function the script calls must exist without lib/: a call of a
         # function that has no embedded copy fails under `bash <(curl ...)`.
-        grep -ohE '\b(common|tui)_[a-z0-9_]+\b' "$ROOT_DIR/$script" | sort -u > "$TEST_DIR/called_names"
+        python3 "$ROOT_DIR/scripts/sync_embedded.py" --references "$ROOT_DIR/$script" \
+            > "$TEST_DIR/called_names" || fail "cannot extract lib references from $script"
         undefined="$(undefined_functions "$TEST_DIR/standalone/$script.d/$script" "$TEST_DIR/called_names")"
         [ -z "$undefined" ] || fail "$script calls functions that are undefined without lib/: $(tr '\n' ' ' <<<"$undefined")"
         total=$((total + copies))

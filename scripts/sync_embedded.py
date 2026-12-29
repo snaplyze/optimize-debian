@@ -5,6 +5,7 @@ The scripts are shipped as single files via bash <(curl ...), so they carry copi
 lib/ functions they call. This script is the only writer of those copies: edit lib/ (and the
 script that calls a lib function), then run `python3 scripts/sync_embedded.py`.
 `--check` verifies that the tree is up to date without modifying files.
+`--references FILE` prints lib function identifiers used in shell code (used by tests).
 """
 
 import os
@@ -32,48 +33,199 @@ FUNC_START_RE = re.compile(r"^([a-z_][a-z0-9_]*)\(\) \{\s*$")
 GUARD_START_RE = re.compile(r"^if ! declare -F ([a-z0-9_]+) >/dev/null; then\s*$")
 LIB_REF_RE = re.compile(r"\b(?:common|tui)_[a-z0-9_]+\b")
 HEREDOC_AT_RE = re.compile(
-    r"(?<!<)<<(-?)[ \t]*(?:'([^']*)'|\"([^\"]*)\"|\\?([A-Za-z_][A-Za-z0-9_-]*))"
+    r"(?<!<)<<(-?)[ \t]*(?:'([^']*)'|\"([^\"]*)\"|(\\?)([A-Za-z_][A-Za-z0-9_-]*))"
 )
 
 
 def heredoc_closes(line, heredoc):
-    delimiter, strip_tabs = heredoc
+    delimiter = heredoc[0]
+    strip_tabs = heredoc[1]
     candidate = line.lstrip("\t") if strip_tabs else line
     return candidate == delimiter
 
 
-def scan_line(line):
-    """Return (code_mask, heredoc_starts) for one shell line.
+class ShellLexer:
+    """Stateful shell lexer that keeps quote/expansion state across lines."""
 
-    The code mask replaces comments, quoted literals, heredoc operators/heredoc bodies and
-    arithmetic shifts with spaces, keeping code inside command substitutions and expansions.
-    Heredoc starts are recognized in code context only, ignoring quotes, comments and shifts.
-    """
-    out = []
-    heredocs = []
-    # Frames keep nested code-like contexts; kinds: code, paren, arith, param, double,
-    # backtick, single, ansi.
-    stack = [["code", 0]]
-    i = 0
-    n = len(line)
-    while i < n:
-        ch = line[i]
-        kind = stack[-1][0]
-        if kind in ("single", "ansi"):
-            if kind == "ansi" and ch == "\\":
+    def __init__(self, initial=None):
+        self.stack = [list(initial) if initial else ["code", 0]]
+
+    @staticmethod
+    def _heredoc_match(line, position):
+        match = HEREDOC_AT_RE.match(line, position)
+        if not match:
+            return None
+        delimiter = match.group(2) or match.group(3) or match.group(5)
+        if not delimiter:
+            return None
+        quoted = bool(
+            match.group(2) is not None
+            or match.group(3) is not None
+            or match.group(4)
+        )
+        return delimiter, match.group(1) == "-", quoted, match.end()
+
+    def feed_line(self, line):
+        """Return (code_mask, heredoc_starts) for one shell line.
+
+        Code inside command substitutions and expansions is kept; comments, quoted literals,
+        heredoc bodies and arithmetic shifts are masked. Heredoc starts are recognized only in
+        code context. The frame stack persists between calls, so multi-line strings and
+        substitutions keep their context.
+        """
+        out = []
+        heredocs = []
+        stack = self.stack
+        i = 0
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            kind = stack[-1][0]
+            if kind in ("single", "ansi"):
+                if kind == "ansi" and ch == "\\":
+                    i += 2
+                    continue
+                if ch == "'":
+                    stack.pop()
+                i += 1
+                continue
+            if kind == "double":
+                if ch == "\\":
+                    out.append(" ")
+                    i += 2
+                    continue
+                if ch == '"':
+                    stack.pop()
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == "`":
+                    stack.append(["backtick", 0])
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == "$" and i + 1 < n and line[i + 1] == "(":
+                    if i + 2 < n and line[i + 2] == "(":
+                        stack.append(["arith", 2])
+                        out.append("   ")
+                        i += 3
+                    else:
+                        stack.append(["paren", 1])
+                        out.append("  ")
+                        i += 2
+                    continue
+                if ch == "$" and i + 1 < n and line[i + 1] == "{":
+                    stack.append(["param", 1])
+                    out.append("  ")
+                    i += 2
+                    continue
+                out.append(" ")
+                i += 1
+                continue
+            if kind == "heredoc":
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == "`":
+                    stack.append(["backtick", 0])
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == "$" and i + 1 < n and line[i + 1] == "(":
+                    if i + 2 < n and line[i + 2] == "(":
+                        stack.append(["arith", 2])
+                        out.append("   ")
+                        i += 3
+                    else:
+                        stack.append(["paren", 1])
+                        out.append("  ")
+                        i += 2
+                    continue
+                if ch == "$" and i + 1 < n and line[i + 1] == "{":
+                    stack.append(["param", 1])
+                    out.append("  ")
+                    i += 2
+                    continue
+                out.append(" ")
+                i += 1
+                continue
+            if kind == "backtick" and ch == "`":
+                stack.pop()
+                out.append(" ")
+                i += 1
+                continue
+            if kind == "param":
+                if ch == "{":
+                    stack[-1][1] += 1
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == "}":
+                    stack[-1][1] -= 1
+                    out.append(" ")
+                    i += 1
+                    if stack[-1][1] == 0:
+                        stack.pop()
+                    continue
+            if ch == "(" and i + 1 < n and line[i + 1] == "(" and kind in (
+                "code",
+                "paren",
+                "param",
+                "backtick",
+            ):
+                stack.append(["arith", 2])
+                out.append("  ")
+                i += 2
+                continue
+            if ch == "[" and kind in ("code", "paren", "backtick") and i > 0 and (
+                line[i - 1].isalnum() or line[i - 1] in "_])"
+            ):
+                stack.append(["bracket", 1])
+                out.append(" ")
+                i += 1
+                continue
+            if kind in ("paren", "arith"):
+                if ch == "(":
+                    stack[-1][1] += 1
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == ")":
+                    stack[-1][1] -= 1
+                    out.append(" ")
+                    i += 1
+                    if stack[-1][1] == 0:
+                        stack.pop()
+                    continue
+            if kind == "bracket":
+                if ch == "[":
+                    stack[-1][1] += 1
+                    out.append(" ")
+                    i += 1
+                    continue
+                if ch == "]":
+                    stack[-1][1] -= 1
+                    out.append(" ")
+                    i += 1
+                    if stack[-1][1] == 0:
+                        stack.pop()
+                    continue
+            if ch == "\\":
+                out.append("  " if i + 1 < n else " ")
                 i += 2
                 continue
             if ch == "'":
-                stack.pop()
-            i += 1
-            continue
-        if kind == "double":
-            if ch == "\\":
+                stack.append(["single", 0])
                 out.append(" ")
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and line[i + 1] == "'":
+                stack.append(["ansi", 0])
+                out.append("  ")
                 i += 2
                 continue
             if ch == '"':
-                stack.pop()
+                stack.append(["double", 0])
                 out.append(" ")
                 i += 1
                 continue
@@ -97,120 +249,54 @@ def scan_line(line):
                 out.append("  ")
                 i += 2
                 continue
-            out.append(" ")
-            i += 1
-            continue
-        if kind == "backtick" and ch == "`":
-            stack.pop()
-            out.append(" ")
-            i += 1
-            continue
-        if kind == "param":
-            if ch == "{":
-                stack[-1][1] += 1
-                out.append(" ")
-                i += 1
-                continue
-            if ch == "}":
-                stack[-1][1] -= 1
-                out.append(" ")
-                i += 1
-                if stack[-1][1] == 0:
-                    stack.pop()
-                continue
-        if kind in ("paren", "arith"):
-            if ch == "(":
-                stack[-1][1] += 1
-                out.append(" ")
-                i += 1
-                continue
-            if ch == ")":
-                stack[-1][1] -= 1
-                out.append(" ")
-                i += 1
-                if stack[-1][1] == 0:
-                    stack.pop()
-                continue
-        if ch == "\\":
-            out.append("  " if i + 1 < n else " ")
-            i += 2
-            continue
-        if ch == "'":
-            stack.append(["single", 0])
-            out.append(" ")
-            i += 1
-            continue
-        if ch == "$" and i + 1 < n and line[i + 1] == "'":
-            stack.append(["ansi", 0])
-            out.append("  ")
-            i += 2
-            continue
-        if ch == '"':
-            stack.append(["double", 0])
-            out.append(" ")
-            i += 1
-            continue
-        if ch == "`":
-            stack.append(["backtick", 0])
-            out.append(" ")
-            i += 1
-            continue
-        if ch == "$" and i + 1 < n and line[i + 1] == "(":
-            if i + 2 < n and line[i + 2] == "(":
-                stack.append(["arith", 2])
-                out.append("   ")
-                i += 3
-            else:
-                stack.append(["paren", 1])
-                out.append("  ")
-                i += 2
-            continue
-        if ch == "$" and i + 1 < n and line[i + 1] == "{":
-            stack.append(["param", 1])
-            out.append("  ")
-            i += 2
-            continue
-        if ch == "(" and i + 1 < n and line[i + 1] == "(" and (
-            i == 0 or line[i - 1] in " \t;|&(){!"
-        ):
-            stack.append(["arith", 2])
-            out.append("  ")
-            i += 2
-            continue
-        if ch == "#" and (i == 0 or line[i - 1] in " \t;|&()<>"):
-            break
-        if kind != "arith" and ch == "<" and i + 1 < n and line[i + 1] == "<":
-            if i + 2 < n and line[i + 2] == "<":
-                out.append("   ")
-                i += 3
-                continue
-            match = HEREDOC_AT_RE.match(line, i)
-            if match:
-                delimiter = match.group(2) or match.group(3) or match.group(4)
-                if delimiter:
-                    heredocs.append((delimiter, match.group(1) == "-"))
-                    out.append(" " * (match.end() - i))
-                    i = match.end()
+            if ch == "#" and kind in ("code", "paren", "backtick") and (
+                i == 0 or line[i - 1] in " \t;|&()<>"
+            ):
+                break
+            if kind not in ("arith", "bracket", "heredoc", "param") and (
+                ch == "<" and i + 1 < n and line[i + 1] == "<"
+            ):
+                if i + 2 < n and line[i + 2] == "<":
+                    out.append("   ")
+                    i += 3
                     continue
-        out.append(ch)
-        i += 1
-    return "".join(out), heredocs
+                found = self._heredoc_match(line, i)
+                if found:
+                    delimiter, strip_tabs, quoted, end = found
+                    heredocs.append((delimiter, strip_tabs, quoted))
+                    out.append(" " * (end - i))
+                    i = end
+                    continue
+            out.append(ch)
+            i += 1
+        return "".join(out), heredocs
 
 
 def masked_code(text):
-    """Mask one shell text for identifier discovery, skipping heredoc bodies."""
+    """Mask one shell text for identifier discovery, keeping code and heredoc expansions."""
     masked = []
     heredocs = []
+    lexer = ShellLexer()
     for raw in text.splitlines(keepends=True):
         line = raw.rstrip("\n")
         if heredocs:
-            masked.append("\n")
-            if heredoc_closes(line, heredocs[0]):
+            current = heredocs[0]
+            if heredoc_closes(line, current):
                 heredocs.pop(0)
+                masked.append("\n")
+                continue
+            if current[2]:
+                masked.append("\n")
+            else:
+                if current[3] is None:
+                    current[3] = ShellLexer(("heredoc", 0))
+                body_mask, _ = current[3].feed_line(line)
+                masked.append(body_mask + "\n")
             continue
-        code, starts = scan_line(line)
+        code, starts = lexer.feed_line(line)
         masked.append(code + "\n")
-        heredocs.extend(starts)
+        for delimiter, strip_tabs, quoted in starts:
+            heredocs.append([delimiter, strip_tabs, quoted, None])
     return "".join(masked)
 
 
@@ -220,6 +306,7 @@ def parse_lib_functions(path):
     functions = []
     names = set()
     heredocs = []
+    lexer = ShellLexer()
     i = 0
     while i < len(lines):
         raw = lines[i]
@@ -229,7 +316,7 @@ def parse_lib_functions(path):
                 heredocs.pop(0)
             i += 1
             continue
-        heredocs.extend(scan_line(line)[1])
+        heredocs.extend(lexer.feed_line(line)[1])
         match = FUNC_START_RE.match(line)
         if not match:
             i += 1
@@ -249,7 +336,7 @@ def parse_lib_functions(path):
                     heredocs.pop(0)
                 j += 1
                 continue
-            heredocs.extend(scan_line(text)[1])
+            heredocs.extend(lexer.feed_line(text)[1])
             if text == "}":
                 j += 1
                 break
@@ -288,6 +375,7 @@ def strip_region(lines):
 
     guards = []
     heredocs = []
+    lexer = ShellLexer()
     i = 0
     while i < len(lines):
         raw = lines[i]
@@ -297,7 +385,7 @@ def strip_region(lines):
                 heredocs.pop(0)
             i += 1
             continue
-        heredocs.extend(scan_line(line)[1])
+        heredocs.extend(lexer.feed_line(line)[1])
         if not GUARD_START_RE.match(line):
             i += 1
             continue
@@ -311,7 +399,7 @@ def strip_region(lines):
                     heredocs.pop(0)
                 i += 1
                 continue
-            heredocs.extend(scan_line(text)[1])
+            heredocs.extend(lexer.feed_line(text)[1])
             if text == "fi":
                 i += 1
                 break
@@ -333,6 +421,7 @@ def indent_block(text, indent):
     prefix = " " * indent
     out = []
     heredocs = []
+    lexer = ShellLexer()
     for raw in text.splitlines(keepends=True):
         line = raw.rstrip("\n")
         if heredocs:
@@ -340,7 +429,7 @@ def indent_block(text, indent):
             if heredoc_closes(line, heredocs[0]):
                 heredocs.pop(0)
             continue
-        heredocs.extend(scan_line(line)[1])
+        heredocs.extend(lexer.feed_line(line)[1])
         if line == "":
             out.append("\n")
         else:
@@ -419,13 +508,22 @@ def write_atomic(path, content):
         raise
 
 
+def print_references(path):
+    text = path.read_text(encoding="utf-8")
+    for name in sorted(set(LIB_REF_RE.findall(masked_code(text)))):
+        print(name)
+    return 0
+
+
 def main(argv):
+    if len(argv) == 2 and argv[0] == "--references":
+        return print_references(Path(argv[1]))
     check = False
     for arg in argv:
         if arg == "--check":
             check = True
         else:
-            print(f"usage: {Path(sys.argv[0]).name} [--check]", file=sys.stderr)
+            print(f"usage: {Path(sys.argv[0]).name} [--check | --references FILE]", file=sys.stderr)
             return 2
     funcs = {}
     lib_order = {"common": [], "tui": []}

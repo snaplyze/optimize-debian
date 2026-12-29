@@ -82,6 +82,22 @@ common_heredoc_only() {
     :
 }
 
+common_call_quoted_only() {
+    :
+}
+
+common_call_backtick_only() {
+    :
+}
+
+common_call_param_only() {
+    :
+}
+
+common_call_in_heredoc_only() {
+    :
+}
+
 common_generator_probe() {
     # common_comment_only is mentioned only in a comment.
     echo "common_string_only is mentioned only in a string"
@@ -91,10 +107,21 @@ GENERATOR_EOF
     common_generator_dep
 }
 
+common_multiline_probe() {
+    local text="first line
+common_comment_only
+last line"
+    common_generator_dep
+}
+
 common_heredoc_scanner_probe() {
     local text="<<EOF"
     local value=1 # see <<EOF
-    (( value = value << shift ))
+    if(( value << shift )); then
+        value=$(( value << shift ))
+    fi
+    local array=()
+    array[value << shift]=1
     :
 }
 EOF
@@ -111,20 +138,41 @@ if not text.endswith(old):
     raise SystemExit("optimize_main call not found at the end")
 text = text[:-len(old)] + (
     "generator_probe_call() {\n"
+    "    # common_comment_only is mentioned only in a script comment.\n"
+    '    local text="common_string_only is mentioned only in a script string"\n'
+    "    cat <<'SCRIPT_EOF'\n"
+    "common_heredoc_only is mentioned only in a script heredoc\n"
+    "SCRIPT_EOF\n"
+    '    local quoted="$(common_call_quoted_only)"\n'
+    "    local backticked=\"`common_call_backtick_only`\"\n"
+    '    local param="${quoted:-$(common_call_param_only)}"\n'
+    "    local body\n"
+    "    body=\"$(cat <<BODY_EOF\n"
+    "$(common_call_in_heredoc_only)\n"
+    "BODY_EOF\n"
+    ")\"\n"
+    '    local shifted=$(( 1 << 2 ))\n'
+    "    local array=()\n"
+    "    array[shifted << 1]=1\n"
+    "    local multiline\n"
+    "    multiline=\"first line\n"
+    "common_comment_only\n"
+    "last line\"\n"
     "    common_generator_probe\n"
     "    common_heredoc_scanner_probe\n"
+    "    common_multiline_probe\n"
     "}\n\n"
 ) + old
 path.write_text(text, encoding="utf-8")
 PY
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" >/dev/null || \
         fail "generator must embed newly called functions"
-    grep -Fq "common_generator_probe() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
-        fail "called lib function must be embedded"
-    grep -Fq "common_generator_dep() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
-        fail "transitive lib dependency must be embedded"
-    grep -Fq "common_heredoc_scanner_probe() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
-        fail "function with quoted, commented and arithmetic shifts must be embedded"
+    for wanted in common_generator_probe common_generator_dep common_multiline_probe \
+        common_heredoc_scanner_probe common_call_quoted_only common_call_backtick_only \
+        common_call_param_only common_call_in_heredoc_only; do
+        grep -Fq "$wanted() {" "$TEST_DIR/repo/optimize_vps_universal.sh" || \
+            fail "called lib function $wanted must be embedded"
+    done
     for unwanted in common_comment_only common_string_only common_heredoc_only; do
         if grep -Fq "$unwanted() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
             fail "$unwanted must not be embedded from a comment, string or heredoc"
@@ -139,19 +187,18 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 text = path.read_text(encoding="utf-8")
-old = (
-    "generator_probe_call() {\n"
-    "    common_generator_probe\n"
-    "    common_heredoc_scanner_probe\n"
-    "}\n\n"
-)
-if text.count(old) != 1:
+start = text.index("generator_probe_call() {\n")
+end = text.index("}\n\n", start) + len("}\n\n")
+probe = text[start:end]
+if probe.count("common_generator_probe\n") != 1:
     raise SystemExit("probe call not found")
-path.write_text(text.replace(old, "", 1), encoding="utf-8")
+path.write_text(text[:start] + text[end:], encoding="utf-8")
 PY
     python3 "$TEST_DIR/repo/scripts/sync_embedded.py" >/dev/null || \
         fail "generator must remove unused copies"
-    for unwanted in common_generator_probe common_generator_dep common_heredoc_scanner_probe; do
+    for unwanted in common_generator_probe common_generator_dep common_multiline_probe \
+        common_heredoc_scanner_probe common_call_quoted_only common_call_backtick_only \
+        common_call_param_only common_call_in_heredoc_only; do
         if grep -Fq "$unwanted() {" "$TEST_DIR/repo/optimize_vps_universal.sh"; then
             fail "unused lib function $unwanted must be removed from embedded copies"
         fi
